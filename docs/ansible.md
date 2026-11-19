@@ -228,7 +228,7 @@ Pick a short name for the machine you will share, for example `devbox`. Then run
 ```sh
 # on your computer
 rt enrollment --name devbox     # prints a one-use enrollment code
-rt enroll machine.json          # paste that code at the prompt
+rt enroll ~/machine.json        # paste that code at the prompt
 ```
 
 Expected from the second command:
@@ -243,8 +243,8 @@ of the account you will use on the machine to share in Part 3, the one that can 
 
 ```sh
 # on your computer
-scp machine.json you@devbox:
-rm machine.json
+scp ~/machine.json you@devbox:
+rm ~/machine.json
 ```
 
 If your computer **is** the machine to share, skip the copy and keep the file where it is.
