@@ -59,7 +59,7 @@ standalone `rt`, as above.
 
 ## Optional deployment tooling
 
-The draft Ansible playbooks in `deploy/ansible` ([docs/ansible.md](docs/ansible.md)) use these
+The Ansible playbooks in `deploy/ansible` ([docs/ansible.md](docs/ansible.md)) use these
 collections, which you install on your own workstation. Nothing from them ends up on the server.
 
 | Component | Pin | Used for | Licence |
@@ -70,9 +70,10 @@ collections, which you install on your own workstation. Nothing from them ends u
 | [hetzner.hcloud](https://github.com/ansible-collections/hetzner.hcloud) | 7.2.0 | Creating the VM on Hetzner Cloud | GPL-3.0-or-later |
 | [digitalocean.cloud](https://github.com/digitalocean/ansible-collection) | 1.9.0 | Creating the VM on DigitalOcean | GPL-3.0 |
 
-On the server, the playbooks install the distribution's `docker.io` package (when Docker is
-missing), `git`, `curl`, `openssl`, `python3`, `ca-certificates` and, for Let's Encrypt,
-`certbot` and `bind9-dnsutils`, each under its own licence in `/usr/share/doc/*/copyright`.
+On the server, the playbooks install the distribution's `docker.io` and `docker-cli` packages
+(when the `docker` command is missing), `git`, `curl`, `openssl`, `python3`, `ca-certificates`
+and, for Let's Encrypt, `certbot` and `bind9-dnsutils`, each under its own licence in
+`/usr/share/doc/*/copyright`.
 
 ## Files derived from third parties
 

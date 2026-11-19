@@ -44,14 +44,18 @@
     cache_valid_time: 3600
     lock_timeout: 600
 
-- name: Look for Docker
+# Look for the docker command, not the engine: on Debian 13, docker.io only recommends docker-cli,
+# and images that install no recommended packages end up with the engine but no command.
+- name: Look for the docker command
   ansible.builtin.stat:
     path: /usr/bin/docker
   register: rootkeel_docker_binary
 
-- name: Install Docker from the distribution
+- name: Install Docker and its command from the distribution
   ansible.builtin.apt:
-    name: docker.io
+    name:
+      - docker.io
+      - docker-cli
     lock_timeout: 600
   when: not rootkeel_docker_binary.stat.exists
 
