@@ -237,12 +237,13 @@ Expected from the second command:
 Machine credential for devbox in environment prod saved; its agent dials term-relay.example.com:443 only. ...
 ```
 
-`machine.json` is the machine's own password. Copy it to the machine to share over a private
-channel, then delete your copy:
+`machine.json` is the machine's own password. Copy it over a private channel to the home folder
+of the account you will use on the machine to share in Part 3, the one that can use `sudo` (here
+`you`, not `alice`), then delete your copy:
 
 ```sh
 # on your computer
-scp machine.json alice@devbox:
+scp machine.json you@devbox:
 rm machine.json
 ```
 
@@ -278,8 +279,8 @@ The check prints `rootkeel-agent-0.1.3-linux.tar.gz: OK`.
 
 ### 3.3 Install the agent
 
-Point the installer at the account to share and at `machine.json` (here in your home folder, from
-step 2.3):
+Point the installer at the account to share and at `machine.json` (in the home folder of the
+`sudo` account you are logged in as, where step 2.3 copied it):
 
 ```sh
 # on the machine to share
