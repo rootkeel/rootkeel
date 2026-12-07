@@ -1,8 +1,8 @@
 # Install
 
 This guide takes you from nothing to an open terminal: it sets up one Rootkeel server with Docker
-Compose, installs `rt` on your computer and signs it in, and shares a first Linux machine. It
-assumes you have never used Rootkeel before. Follow the steps in order; each one says where its
+Compose, installs `rt` on your computer and signs it in, and shares a first Linux machine or Mac.
+It assumes you have never used Rootkeel before. Follow the steps in order; each one says where its
 commands run and what you should see.
 
 To run the server on Kubernetes instead, follow [helm.md](helm.md) for the server, then come back
@@ -20,7 +20,7 @@ You work with three kinds of computer. Every command in this guide is marked wit
 |---|---|
 | **Server** | The Linux host that runs the Rootkeel server (three containers: the nginx front door, the broker and the relay). It needs a public IP address and is the only thing that accepts connections from the Internet. |
 | **Your computer** | The laptop or desktop you work from. It runs `rt`, the command-line client, and a browser. |
-| **Machine to share** | A Linux machine whose shell you want to reach from anywhere. It runs the Rootkeel agent, which dials out to the server. Nothing on it listens on the network. You can share many machines; the server itself can also be one. |
+| **Machine to share** | A Linux machine or a Mac whose shell you want to reach from anywhere. It runs the Rootkeel agent, which dials out to the server. Nothing on it listens on the network. You can share many machines; the server itself can also be one. |
 
 The guide uses these example values. Replace them with your own everywhere you see them:
 
@@ -80,6 +80,14 @@ Without Zellij you can still do everything else, and open terminals in a browser
 | x86-64 or ARM64 | `uname -m` | `x86_64` or `aarch64` |
 | Root access through `sudo`, and an ordinary account to share (not root; see [sharing root](#sharing-root)) | `id -u alice` | A number other than `0` |
 | Outbound HTTPS to the server, to github.com (the installer downloads Zellij and frpc from there) and to your distribution's package mirror | `curl -sSI https://github.com \| head -1` | `HTTP/2 200` |
+
+A Mac to share needs instead:
+
+| Need | Check with | Expect |
+|---|---|---|
+| macOS 14 (Sonoma) or later, on Apple silicon or Intel | `sw_vers -productVersion; uname -m` | `14.…` or later, then `arm64` or `x86_64` |
+| An administrator account for `sudo`, and a standard account to share (see [sharing a Mac](#sharing-a-mac)) | `id -u alice` | A number other than `0` |
+| Outbound HTTPS to the server, to github.com (Zellij, frpc and Python come from there) and to pypi.org and files.pythonhosted.org (aiohttp) | `curl -sSI https://github.com \| head -1` | `HTTP/2 200` |
 
 ## 2. Create the DNS records
 
@@ -504,7 +512,7 @@ rt enroll machine.json
 At the prompt `One-use enrollment code:`, paste the code. Expected output:
 
 ```
-Machine credential for devbox in environment prod saved; its agent dials term-relay.example.com:443 only. Transfer it privately to the Linux machine and run agent/install.sh there.
+Machine credential for devbox in environment prod saved; its agent dials term-relay.example.com:443 only. Transfer it privately to the machine and run agent/install.sh there.
 ```
 
 `machine.json` (mode `600`) is the machine's own credential. Treat it like a password.
@@ -521,6 +529,8 @@ rm machine.json
 (Use any private channel you like instead of `scp`; just never paste the file somewhere public.)
 
 ### 11.4 Install the agent
+
+On a Mac, follow [sharing a Mac](#sharing-a-mac) instead.
 
 **On the machine to share**, logged in as `alice`, download the agent bundle of the same release
 and check it:
@@ -590,6 +600,67 @@ sudo agent/install.sh root ~/machine.json --allow-root
 > **Warning:** with root shared, anyone who has the owner sign-in or a live session link has full
 > control of the machine, and can also read the machine credential. Prefer an ordinary account
 > that uses `sudo` when it needs root.
+
+### Sharing a Mac
+
+A Mac is shared the same way: the same bundle contents, the same installer command and the same
+`machine.json`. Share a standard account rather than an administrator: macOS cannot keep a shared
+session from using `sudo` the way Linux does, so whoever has a grant to an administrator's session
+can do whatever that administrator can, including reading the machine credential.
+
+**On the Mac**, logged in as `alice`, download the agent bundle of the same release and check it.
+It is the same `-linux` bundle as for a Linux machine: it also installs on macOS, where
+`agent/install.sh` runs `agent/install-macos.sh`:
+
+```sh
+VERSION=0.1.0
+mkdir -p ~/rootkeel-download && cd ~/rootkeel-download
+curl -fLO "https://github.com/rootkeel/rootkeel/releases/download/v$VERSION/rootkeel-agent-$VERSION-linux.tar.gz"
+curl -fLO "https://github.com/rootkeel/rootkeel/releases/download/v$VERSION/SHA256SUMS"
+grep " rootkeel-agent-$VERSION-linux.tar.gz\$" SHA256SUMS | shasum -a 256 -c -
+```
+
+Then unpack it and run the installer from an administrator account (`su admin` first if `alice`
+cannot use `sudo`):
+
+```sh
+tar -xzf "rootkeel-agent-$VERSION-linux.tar.gz"
+cd "rootkeel-agent-$VERSION"
+sudo agent/install.sh alice ~alice/machine.json
+```
+
+The installer:
+
+- downloads Zellij 0.45.1, frpc 0.71.0 and a standalone Python 3.13 from GitHub, and aiohttp
+  with its dependencies from PyPI, checks each one's SHA-256 checksum and installs them in
+  `/opt/rootkeel`, owned by root, with the agent; nothing goes into `/usr/local` or Homebrew;
+- creates a hidden system account `_rtagent` and gives it the credential, as
+  `/var/db/rootkeel/machine.json` (mode `600`); `alice` cannot read it;
+- writes and loads two launchd daemons, `/Library/LaunchDaemons/rootkeel-terminal.plist` (Zellij,
+  running as `alice`) and `rootkeel-agent.plist` (the tunnel, running as `_rtagent`). They start at
+  boot, before anyone logs in, and restart when they fail;
+- starts a Zellij session named `main` (or `RT_SESSION`, as on Linux).
+
+Its last line is the same as on Linux. Check that both daemons run:
+
+```sh
+sudo launchctl print system/rootkeel-terminal | grep 'state ='
+sudo launchctl print system/rootkeel-agent | grep 'state ='
+```
+
+prints `state = running` twice. Their logs are `/var/log/rootkeel/terminal.log` and
+`/var/log/rootkeel/agent.log`. Remove `~alice/machine.json` and the download as on Linux.
+
+On the Mac itself, `alice` can attach to the same session with
+`/opt/rootkeel/bin/zellij attach main`. macOS's privacy protections apply to the shared session:
+programs in it cannot open `alice`'s Desktop, Documents or Downloads folders, or removable volumes,
+until you add `/opt/rootkeel/python/bin/python3.13` and `/opt/rootkeel/bin/zellij` under
+System Settings › Privacy & Security › Full Disk Access. Keep the Mac from sleeping (System
+Settings › Energy, or `sudo pmset -a sleep 0`) if you want to reach it at any time; a sleeping Mac
+is offline.
+
+To upgrade, run the new bundle's installer with the installed credential:
+`sudo agent/install.sh alice /var/db/rootkeel/machine.json`.
 
 ## 12. Open a terminal
 
@@ -737,6 +808,17 @@ sudo userdel rt-agent
 The Zellij session itself keeps running until you end it (as `alice`: `zellij kill-session main`)
 or reboot.
 
+**A Mac.** Revoke it as above, then on the Mac:
+
+```sh
+sudo launchctl bootout system/rootkeel-agent; sudo launchctl bootout system/rootkeel-terminal
+sudo rm -rf /var/db/rootkeel /var/db/rootkeel-helper /var/log/rootkeel /opt/rootkeel /Library/LaunchDaemons/rootkeel-*.plist
+sudo dscl . -delete /Users/_rtagent; sudo dscl . -delete /Groups/_rtagent
+```
+
+End the session before that if you like (as `alice`: `/opt/rootkeel/bin/zellij kill-session main`);
+otherwise it keeps running until the Mac restarts.
+
 **rt on your computer.** `rt logout`, then `rm ~/.local/bin/rt` and `rm -rf ~/.config/rt`.
 
 **The server.** This deletes the owner credential and the database for good; back up first if
@@ -758,7 +840,8 @@ Remove the three DNS records, and close port 443 if nothing else uses it.
 
 Start with the server's view: `sudo scripts/compose.sh /etc/rootkeel/rootkeel.env ps` and
 `… logs --tail 100 proxy broker relay`. On a machine, `journalctl -u rootkeel-agent -u
-rootkeel-terminal` shows the agent and the terminal helper.
+rootkeel-terminal` shows the agent and the terminal helper; on a Mac, they log to
+`/var/log/rootkeel/agent.log` and `/var/log/rootkeel/terminal.log`.
 
 ### A hostname does not resolve
 
@@ -853,6 +936,10 @@ getent hosts term-relay.example.com
 curl -sS -o /dev/null -w '%{http_code}\n' https://term-relay.example.com/
 ```
 
+On a Mac, check the daemons with `sudo launchctl print system/rootkeel-agent` and read
+`/var/log/rootkeel/agent.log` instead, and resolve the name with `dscacheutil -q host -a name
+term-relay.example.com`.
+
 Both units must be `active`, the relay name must resolve to the server, and the `curl` must print
 `404` (the server answering). If it does, but the agent still cannot connect, check that the machine
 was not revoked (`rt machines` on your computer shows `enabled`); re-enroll it otherwise
@@ -868,7 +955,7 @@ Each release lists these files, with a `SHA256SUMS` file to check them:
 | `rt-<version>-macos-x86_64.tar.gz` | `rt`, standalone | macOS on Intel |
 | `rt-<version>-linux-x86_64.tar.gz` | `rt`, standalone | Linux on x86-64 with glibc 2.35 or later (Ubuntu 22.04, Debian 12 and newer) |
 | `rt-<version>-linux-arm64.tar.gz` | `rt`, standalone | Linux on ARM64, same C library |
-| `rootkeel-agent-<version>-linux.tar.gz` | The agent installer with its files (`agent/install.sh`) | Debian 13 and Ubuntu 24.04, x86-64 and ARM64; it fetches the Zellij and frpc build for the machine's architecture |
+| `rootkeel-agent-<version>-linux.tar.gz` | The agent installer with its files (`agent/install.sh`) | Debian 13 and Ubuntu 24.04, x86-64 and ARM64; it fetches the Zellij and frpc build for the machine's architecture. The same bundle also installs on macOS 14 or later, Apple silicon and Intel (`agent/install.sh` runs `agent/install-macos.sh`), fetching the Zellij, frpc and Python build for the Mac's architecture |
 | `ghcr.io/rootkeel/broker`, `ghcr.io/rootkeel/relay` (images, not files) | The server | Linux hosts with Docker, `linux/amd64` and `linux/arm64` |
 | `rootkeel-<version>-images-sbom-provenance.tar.gz` | SPDX SBOMs and build provenance of both images, per platform | |
 

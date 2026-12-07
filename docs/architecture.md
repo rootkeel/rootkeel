@@ -1,7 +1,7 @@
 # Architecture
 
-Rootkeel connects browsers and `rt` on your computers to Zellij sessions on your Linux machines,
-through a server you run. The machines dial out to the server; nothing on them is reachable from
+Rootkeel connects browsers and `rt` on your computers to Zellij sessions on your Linux machines
+and Macs, through a server you run. The machines dial out to the server; nothing on them is reachable from
 the network.
 
 ## Components
@@ -11,7 +11,7 @@ the network.
 | Front door | server | nginx, `server/config/` | Terminates TLS. Routes `RT_PUBLIC_HOST` and `owner.RT_PUBLIC_HOST` to the broker and only the tunnel path of `RT_RELAY_HOST` to the relay. Anything else gets 421 or 404. |
 | Broker | server | `rootkeel/broker.py`, `rootkeel/store.py` | The owner API, machine enrollment, session grants and their sign-ins, and the relay's admission policy. Proxies terminal traffic to the right machine. Keeps its state in SQLite. |
 | Relay | server | frps, `server/config/frps.toml` | Holds each machine's tunnel. Every login, route registration, heartbeat and work connection is checked with the broker first. |
-| Agent | each machine | `rootkeel/agent.py`, frpc | Runs as the dedicated `rt-agent` account. Dials the relay over WSS, authenticates every request that comes through the tunnel with the machine credential, and forwards it to Zellij's web server on loopback. Mints and revokes Zellij tokens for grants. |
+| Agent | each machine | `rootkeel/agent.py`, frpc | Runs as the dedicated `rt-agent` account (`_rtagent` on a Mac). Dials the relay over WSS, authenticates every request that comes through the tunnel with the machine credential, and forwards it to Zellij's web server on loopback. Mints and revokes Zellij tokens for grants. |
 | Terminal helper | each machine | `rootkeel/terminal.py`, Zellij | Runs as the shared account. Starts the Zellij session and Zellij's web server on `127.0.0.1:8082`, and performs the few Zellij token commands the agent may ask for, over a Unix socket only the agent can use. |
 | `rt` | your computer | `rt` | The command-line client: sign-in, enrollment, grants, and `rt attach`, which runs the stock Zellij client through a local adapter. |
 

@@ -5,7 +5,9 @@
 # <ordinary-user> is the account whose shell is shared; machine.json comes from rt enroll.
 # --allow-root shares root's own shell instead, with full control of the machine.
 # The session is named main unless RT_SESSION names another.
+# On macOS it runs agent/install-macos.sh, with the same arguments.
 set -euo pipefail
+if [ "$(uname -s)" = Darwin ]; then exec bash "$(dirname "$0")/install-macos.sh" "$@"; fi
 [ "$(id -u)" = 0 ] || { echo 'Run installer as root' >&2; exit 1; }
 owner=${1:?ordinary Linux user required}
 source_credential=${2:?enrolled machine.json required}
@@ -117,7 +119,7 @@ config = json.loads(path.read_text())
 if config.get("ca_file"):
     source = Path(config["ca_file"]).resolve()
     target = path.parent / "ca.crt"
-    if source != target:
+    if not target.exists() or not os.path.samefile(source, target):
         shutil.copyfile(source, target)
     account = pwd.getpwnam("rt-agent")
     os.chown(target, account.pw_uid, account.pw_gid)

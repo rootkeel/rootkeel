@@ -37,7 +37,8 @@ def main(version, images_file, assets_dir):
     for platform, where in RT:
         out.append(f"| `rt-{version}-{platform}.tar.gz` | `rt`, standalone (no Python needed) | {where} |")
     out += [f"| `{agent}` | The agent installer: `sudo agent/install.sh <user> machine.json` | "
-            "Debian 13 and Ubuntu 24.04, x86-64 and ARM64 |",
+            "Debian 13 and Ubuntu 24.04, x86-64 and ARM64; also macOS on Apple silicon and Intel "
+            "(`agent/install.sh` runs `agent/install-macos.sh` there) |",
             f"| `{evidence}` | SPDX SBOMs and SLSA provenance of each image, per platform | |",
             "| `SHA256SUMS` | Checksums of the files above: `sha256sum -c SHA256SUMS` | |", "",
             "Windows is not supported natively: run the Linux `rt` inside WSL. `rt attach` needs "

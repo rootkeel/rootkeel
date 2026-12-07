@@ -13,7 +13,7 @@ Rootkeel protects, how, and where its protection ends. To report a vulnerability
 - **The server operator sees everything.** TLS ends at the front door, so the server sees terminal
   traffic in plaintext. Rootkeel is not end-to-end encrypted. Run the server yourself, on a host
   you trust.
-- **The shared account is the boundary.** A terminal runs as one ordinary Linux account. Someone
+- **The shared account is the boundary.** A terminal runs as one ordinary account. Someone
   with a grant can do anything that account can do, including reading its other files and
   processes and every other Zellij session of that account. Rootkeel does not isolate panes or
   sessions from each other. If you [share root](install.md#sharing-root), the account is root, so
@@ -25,7 +25,7 @@ Rootkeel protects, how, and where its protection ends. To report a vulnerability
 |---|---|---|
 | Owner credential | Until you rotate it ([operations.md](operations.md)) | `<state>/owner`; `~/.config/rt/<host>/credential` (0600) |
 | Enrollment code | Five minutes, one use | Server: SHA-256 only |
-| Machine credential | Until the machine is revoked | Machine: `/var/lib/rootkeel/machine.json` (0600, `rt-agent`); server: AES-GCM sealed |
+| Machine credential | Until the machine is revoked | Machine: `/var/lib/rootkeel/machine.json` (0600, `rt-agent`), on a Mac `/var/db/rootkeel/machine.json` (0600, `_rtagent`); server: AES-GCM sealed |
 | Grant session credential | Until the grant is revoked, or an operator time limit | Server: SHA-256 only |
 | Grant cookie | As long as the grant; renewed on every page load, browsers keep it up to 400 days | Server: SHA-256 only |
 | Zellij token and cookie | Per grant; revoked with the grant, and all of them when the agent restarts | Server: AES-GCM sealed; machine: memory only |
@@ -84,6 +84,24 @@ sends anything anywhere.
   restricted, so the shared account cannot read the machine credential from the agent's files or
   memory. The terminal helper accepts only the agent, and only a fixed list of Zellij token
   commands.
+
+### On a Mac
+
+The agent on a Mac keeps the same boundary with what macOS offers, and gives up some of the
+Linux hardening:
+
+- The agent runs as the hidden system account `_rtagent`, with no core dumps, and refuses debuggers
+  (`PT_DENY_ATTACH`); macOS lets no other account examine its memory without root. Its state in
+  `/var/db/rootkeel` is readable by `_rtagent` alone, and the helper socket by the agent's group.
+- Everything the daemons run (Python, aiohttp, Zellij, frpc and the agent) is in `/opt/rootkeel`,
+  owned and writable by root alone, rather than in `/usr/local` or Homebrew, which an administrator
+  account may own.
+- macOS has no counterpart to systemd's `NoNewPrivileges`, `CapabilityBoundingSet`,
+  `ProtectSystem` or `ProtectHome`. The shared session can therefore use `sudo` when the shared
+  account is an administrator, and anyone with a grant to it can then become root and read the
+  machine credential. Share a standard account.
+- The agent's Python, aiohttp and frpc come pinned with each Rootkeel release instead of from
+  distribution security updates: install new releases to get their fixes.
 
 ## What Rootkeel does not do
 

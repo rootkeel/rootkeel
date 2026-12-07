@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The agent on an owner's Linux machine: only loopback listeners and an outbound frpc tunnel."""
+"""The agent on an owner's Linux machine or Mac: only loopback listeners and an outbound frpc tunnel."""
 import asyncio
 import ctypes
 import hmac
@@ -16,14 +16,21 @@ from .transport import MAX_BODY, bridge, forward
 
 
 def protect_process():
-    """Disable ptrace/proc memory and core dumps, for the credential-bearing Python process."""
-    if sys.platform != "linux":
-        raise RuntimeError("The machine agent requires Linux process isolation")
+    """Disable debugger access and core dumps, for the credential-bearing Python process.
+
+    On Linux, PR_SET_DUMPABLE also closes the process's /proc memory to its own uid; on macOS,
+    PT_DENY_ATTACH refuses every debugger, which another uid could not attach without root anyway.
+    """
+    if sys.platform not in ("linux", "darwin"):
+        raise RuntimeError("The machine agent requires Linux or macOS process isolation")
     import resource
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     libc = ctypes.CDLL(None, use_errno=True)
-    if libc.prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE
-        raise OSError(ctypes.get_errno(), "Cannot disable agent process dumps")
+    if sys.platform == "linux":
+        if libc.prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE
+            raise OSError(ctypes.get_errno(), "Cannot disable agent process dumps")
+    elif libc.ptrace(31, 0, None, 0) != 0:  # PT_DENY_ATTACH
+        raise OSError(ctypes.get_errno(), "Cannot refuse debuggers for the agent process")
 
 
 def terminal_socket():

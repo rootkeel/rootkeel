@@ -4,7 +4,7 @@
 
 Self-hostable shared terminals for developers and their agents.
 
-Rootkeel lets you open a terminal session on your own Linux machines from anywhere: from another
+Rootkeel lets you open a terminal session on your own Linux machines and Macs from anywhere: from another
 computer with `rt attach`, or from any browser, including a phone. Sessions keep running when you
 disconnect, so a long job, a build or a coding agent carries on while you are away, and you pick
 it up again from wherever you are.
@@ -15,7 +15,7 @@ Compose stack on a single host, or on Kubernetes with the Helm chart. Machines n
 HTTPS; nothing on them listens on the network.
 
 ```
-   your browser / rt attach                          your Linux machines
+   your browser / rt attach                     your Linux machines and Macs
             │  HTTPS                                    │  outbound WSS only
             ▼                                           ▼
    ┌─────────────────────── your server (Compose or Helm) ───────────────────────┐
@@ -29,8 +29,8 @@ HTTPS; nothing on them listens on the network.
   once and keeps it in a file only you can read. There are no accounts and no third-party sign-in.
 - **Session grants.** Each terminal is opened through a grant for one session on one machine.
   A browser signs in to a grant once; revoking the grant closes every connection to it at once.
-- **Several machines.** Enroll as many Linux machines as you like and name them; pick one with
-  `--machine`.
+- **Several machines.** Enroll as many Linux machines and Macs as you like and name them; pick
+  one with `--machine`.
 - **Built on [Zellij](https://zellij.dev).** Sessions are ordinary Zellij sessions running as an
   ordinary user on your machine. Detach with `Ctrl+Alt+g`, then `d`.
 
@@ -78,6 +78,10 @@ release's agent bundle `rootkeel-agent-0.1.0-linux.tar.gz` and changing into it:
 sudo agent/install.sh alice ~/machine.json
 ```
 
+**On a Mac to share** (macOS 14 or later, Apple silicon or Intel), the same command from the
+same agent bundle `rootkeel-agent-0.1.0-linux.tar.gz`, which also installs on macOS, sets up launchd
+daemons in place of systemd units ([docs/install.md, sharing a Mac](docs/install.md#sharing-a-mac)).
+
 **From your computer, anywhere:**
 
 ```sh
@@ -94,7 +98,7 @@ Each [release](https://github.com/rootkeel/rootkeel/releases) carries:
 |---|---|
 | Broker and relay images, `ghcr.io/rootkeel/{broker,relay}:<version>` | Linux servers with Docker, `linux/amd64` and `linux/arm64` |
 | `rt`, a standalone executable | macOS (Apple silicon and Intel), Linux (x86-64 and ARM64); Windows through WSL |
-| The agent bundle (`agent/install.sh` and its files) | Debian 13 and Ubuntu 24.04, x86-64 and ARM64 |
+| The agent bundle (`agent/install.sh` and its files) | Debian 13 and Ubuntu 24.04, x86-64 and ARM64; macOS 14 or later, Apple silicon and Intel |
 
 with checksums, SBOMs and build provenance. `rt attach` also needs Zellij 0.45.1 on your computer.
 Details are in [docs/install.md](docs/install.md#release-downloads). Everything can also be built
