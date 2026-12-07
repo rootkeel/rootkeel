@@ -608,22 +608,23 @@ A Mac is shared the same way: the same bundle contents, the same installer comma
 session from using `sudo` the way Linux does, so whoever has a grant to an administrator's session
 can do whatever that administrator can, including reading the machine credential.
 
-**On the Mac**, logged in as `alice`, download the macOS agent bundle of the same release and
-check it:
+**On the Mac**, logged in as `alice`, download the agent bundle of the same release and check it.
+It is the same `-linux` bundle as for a Linux machine: it also installs on macOS, where
+`agent/install.sh` runs `agent/install-macos.sh`:
 
 ```sh
 VERSION=0.1.0
 mkdir -p ~/rootkeel-download && cd ~/rootkeel-download
-curl -fLO "https://github.com/rootkeel/rootkeel/releases/download/v$VERSION/rootkeel-agent-$VERSION-macos.tar.gz"
+curl -fLO "https://github.com/rootkeel/rootkeel/releases/download/v$VERSION/rootkeel-agent-$VERSION-linux.tar.gz"
 curl -fLO "https://github.com/rootkeel/rootkeel/releases/download/v$VERSION/SHA256SUMS"
-grep " rootkeel-agent-$VERSION-macos.tar.gz\$" SHA256SUMS | shasum -a 256 -c -
+grep " rootkeel-agent-$VERSION-linux.tar.gz\$" SHA256SUMS | shasum -a 256 -c -
 ```
 
 Then unpack it and run the installer from an administrator account (`su admin` first if `alice`
 cannot use `sudo`):
 
 ```sh
-tar -xzf "rootkeel-agent-$VERSION-macos.tar.gz"
+tar -xzf "rootkeel-agent-$VERSION-linux.tar.gz"
 cd "rootkeel-agent-$VERSION"
 sudo agent/install.sh alice ~alice/machine.json
 ```
@@ -954,8 +955,7 @@ Each release lists these files, with a `SHA256SUMS` file to check them:
 | `rt-<version>-macos-x86_64.tar.gz` | `rt`, standalone | macOS on Intel |
 | `rt-<version>-linux-x86_64.tar.gz` | `rt`, standalone | Linux on x86-64 with glibc 2.35 or later (Ubuntu 22.04, Debian 12 and newer) |
 | `rt-<version>-linux-arm64.tar.gz` | `rt`, standalone | Linux on ARM64, same C library |
-| `rootkeel-agent-<version>-linux.tar.gz` | The agent installer with its files (`agent/install.sh`) | Debian 13 and Ubuntu 24.04, x86-64 and ARM64; it fetches the Zellij and frpc build for the machine's architecture |
-| `rootkeel-agent-<version>-macos.tar.gz` | The same agent installer, for a Mac | macOS 14 or later, Apple silicon and Intel; it fetches the Zellij, frpc and Python build for the Mac's architecture |
+| `rootkeel-agent-<version>-linux.tar.gz` | The agent installer with its files (`agent/install.sh`) | Debian 13 and Ubuntu 24.04, x86-64 and ARM64; it fetches the Zellij and frpc build for the machine's architecture. The same bundle also installs on macOS 14 or later, Apple silicon and Intel (`agent/install.sh` runs `agent/install-macos.sh`), fetching the Zellij, frpc and Python build for the Mac's architecture |
 | `ghcr.io/rootkeel/broker`, `ghcr.io/rootkeel/relay` (images, not files) | The server | Linux hosts with Docker, `linux/amd64` and `linux/arm64` |
 | `rootkeel-<version>-images-sbom-provenance.tar.gz` | SPDX SBOMs and build provenance of both images, per platform | |
 

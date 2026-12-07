@@ -119,7 +119,7 @@ config = json.loads(path.read_text())
 if config.get("ca_file"):
     source = Path(config["ca_file"]).resolve()
     target = path.parent / "ca.crt"
-    if source != target:
+    if not target.exists() or not os.path.samefile(source, target):
         shutil.copyfile(source, target)
     account = pwd.getpwnam("rt-agent")
     os.chown(target, account.pw_uid, account.pw_gid)

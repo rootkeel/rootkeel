@@ -5,7 +5,7 @@
 #     each with SBOM and provenance attestations (scripts/build-images.sh --push);
 #   - rt as a standalone executable for macOS (x86-64, Apple silicon) and Linux (x86-64, ARM64);
 #   - the agent bundle for Linux machines (x86-64 and ARM64), checked with the installer on clean
-#     Debian 13 and Ubuntu 24.04 on both architectures, and the same bundle for Macs, checked with
+#     Debian 13 and Ubuntu 24.04 on both architectures; the same bundle installs on Macs, checked with
 #     the installer and its launchd jobs on macOS runners (Intel and Apple silicon);
 #   - a GitHub release with notes, SHA256SUMS, and the images' SBOMs and provenance.
 # A pull request that changes the release machinery runs the same builds and checks as a dry run:
@@ -220,10 +220,8 @@ jobs:
         run: |
           mkdir dist
           # One bundle for both: agent/install.sh runs agent/install-macos.sh on a Mac.
-          for os in linux macos; do
-            git archive --format=tar.gz --prefix="rootkeel-agent-$VERSION/" -o "dist/rootkeel-agent-$VERSION-$os.tar.gz" \
-              HEAD agent rootkeel rt notices LICENSE THIRD_PARTY_NOTICES.md requirements/agent.txt
-          done
+          git archive --format=tar.gz --prefix="rootkeel-agent-$VERSION/" -o "dist/rootkeel-agent-$VERSION-linux.tar.gz" \
+            HEAD agent rootkeel rt notices LICENSE THIRD_PARTY_NOTICES.md requirements/agent.txt
       - name: Install on clean Debian 13 and Ubuntu 24.04, x86-64 and ARM64
         run: |
           docker run --privileged --rm "$BINFMT_IMAGE" --install arm64
@@ -257,7 +255,7 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # The macOS bundle installed on a disposable macOS runner, its launchd jobs started and checked.
+  # The agent bundle installed on a disposable macOS runner, its launchd jobs started and checked.
   agent-macos:
     needs: [version, agent]
     strategy:
@@ -279,7 +277,7 @@ jobs:
           path: dist
       - name: Install and start on macOS
         run: |
-          mkdir check && tar -xzf "dist/rootkeel-agent-$VERSION-macos.tar.gz" -C check
+          mkdir check && tar -xzf "dist/rootkeel-agent-$VERSION-linux.tar.gz" -C check
           # A machine credential as rt enroll writes it, for a server the check never contacts.
           sudo mkdir -p /private/tmp/rootkeel-check-ca
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=check -keyout /dev/null -out ca.crt 2>/dev/null

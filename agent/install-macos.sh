@@ -123,6 +123,9 @@ if ! dscl . -read "/Users/$account" >/dev/null 2>&1; then
 fi
 [ "$(id -u "$account")" != "$owner_uid" ] || { echo "Choose a shell user other than $account" >&2; exit 1; }
 [ "$(id -u "$account")" -ne 0 ] || { echo "$account must not be root" >&2; exit 1; }
+# Zellij puts its sockets in the owner's temporary directory, where the owner's own zellij looks.
+owner_tmpdir=$(sudo -u "$owner" /usr/bin/getconf DARWIN_USER_TEMP_DIR) && [ -n "$owner_tmpdir" ] \
+  || { echo "Cannot find the temporary directory of $owner" >&2; exit 1; }
 # An upgrade must retire the old jobs before changing their files. The Zellij session and its web
 # server keep running, and the new terminal helper takes them over.
 if [ "$start_mode" = start ]; then
@@ -180,7 +183,7 @@ config = json.loads(path.read_text())
 if config.get("ca_file"):
     source = Path(config["ca_file"]).resolve()
     target = path.parent / "ca.crt"
-    if source != target:
+    if not target.exists() or not os.path.samefile(source, target):
         shutil.copyfile(source, target)
     account = pwd.getpwnam(sys.argv[1])
     os.chown(target, account.pw_uid, account.pw_gid)
@@ -201,9 +204,7 @@ chmod 600 "$logs/terminal.log" "$logs/agent.log"
 # Verify the enrollment target without printing the credential.
 (cd "$prefix" && "$python" -c 'import json, sys; from rootkeel.agent import frpc_config
 frpc_config(json.load(open(sys.argv[1])))' "$state/machine.json")
-# Zellij puts its sockets in the owner's temporary directory, where the owner's own zellij looks.
-owner_tmpdir=$(sudo -u "$owner" /usr/bin/getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)
-(cd "$prefix" && "$python" -m rootkeel.launchd "$daemons" "$owner" "$session" ${owner_tmpdir:+"$owner_tmpdir"})
+(cd "$prefix" && "$python" -m rootkeel.launchd "$daemons" "$owner" "$session" "$owner_tmpdir")
 chown root:wheel "$daemons/rootkeel-terminal.plist" "$daemons/rootkeel-agent.plist"
 if [ "$start_mode" = start ]; then
   for job in rootkeel-terminal rootkeel-agent; do

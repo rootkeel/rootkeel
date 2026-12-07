@@ -79,8 +79,8 @@ sudo agent/install.sh alice ~/machine.json
 ```
 
 **On a Mac to share** (macOS 14 or later, Apple silicon or Intel), the same command from the
-macOS agent bundle `rootkeel-agent-0.1.0-macos.tar.gz` installs launchd daemons in place of systemd
-units ([docs/install.md, sharing a Mac](docs/install.md#sharing-a-mac)).
+same agent bundle `rootkeel-agent-0.1.0-linux.tar.gz`, which also installs on macOS, sets up launchd
+daemons in place of systemd units ([docs/install.md, sharing a Mac](docs/install.md#sharing-a-mac)).
 
 **From your computer, anywhere:**
 

@@ -3,7 +3,7 @@
 
 agent/install-macos.sh runs, with the Python it installed:
 
-    python3 -m rootkeel.launchd DIRECTORY OWNER SESSION [TMPDIR]
+    python3 -m rootkeel.launchd DIRECTORY OWNER SESSION TMPDIR
 
 which writes rootkeel-terminal.plist (the terminal helper and its Zellij session, as OWNER) and
 rootkeel-agent.plist (the tunnel, as the agent's own account) into DIRECTORY, /Library/LaunchDaemons.
@@ -51,12 +51,11 @@ def job(name, user, group, directory, environment):
     }
 
 
-def terminal_job(owner, session, tmpdir=None):
+def terminal_job(owner, session, tmpdir):
     account = pwd.getpwnam(owner)
     environment = {"HOME": account.pw_dir, "USER": owner, "LOGNAME": owner, "RT_SESSION": session,
-                   "SHELL": account.pw_shell or "/bin/zsh", "LANG": "en_US.UTF-8", "PATH": SHELL_PATH}
-    if tmpdir:
-        environment["TMPDIR"] = tmpdir
+                   "SHELL": account.pw_shell or "/bin/zsh", "LANG": "en_US.UTF-8", "PATH": SHELL_PATH,
+                   "TMPDIR": tmpdir}
     return job("terminal", owner, grp.getgrgid(account.pw_gid).gr_name, account.pw_dir, environment)
 
 
@@ -68,7 +67,7 @@ def agent_job(session):
     return definition
 
 
-def write(directory, owner, session, tmpdir=None):
+def write(directory, owner, session, tmpdir):
     """Writes both jobs into directory, root-owned and not writable by others, as launchd requires."""
     for definition in (terminal_job(owner, session, tmpdir), agent_job(session)):
         path = Path(directory) / (definition["Label"] + ".plist")
@@ -79,6 +78,6 @@ def write(directory, owner, session, tmpdir=None):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (4, 5):
+    if len(sys.argv) != 5:
         sys.exit(__doc__)
     write(*sys.argv[1:])

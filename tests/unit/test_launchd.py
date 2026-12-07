@@ -42,10 +42,9 @@ class JobTests(unittest.TestCase):
                           "PYTHONPATH": "/opt/rootkeel"})
         # The installed Zellij comes before any other on the PATH.
         self.assertTrue(environment["PATH"].startswith("/opt/rootkeel/bin:"))
-        self.assertNotIn("TMPDIR", launchd.terminal_job("alice", "main")["EnvironmentVariables"])
 
     def test_both_jobs_restart_on_failure_and_leave_zellij_running(self):
-        for job in (launchd.terminal_job("alice", "main"), launchd.agent_job("main")):
+        for job in (launchd.terminal_job("alice", "main", "/var/folders/ab/xyz/T/"), launchd.agent_job("main")):
             self.assertEqual(job["KeepAlive"], {"SuccessfulExit": False})
             self.assertIs(job["RunAtLoad"], True)
             self.assertIs(job["AbandonProcessGroup"], True)
@@ -67,7 +66,7 @@ class JobTests(unittest.TestCase):
         self.assertEqual(job["HardResourceLimits"], {"Core": 0})
 
     def test_sharing_root_runs_the_terminal_as_root(self):
-        job = launchd.terminal_job("root", "main")
+        job = launchd.terminal_job("root", "main", "/var/folders/zz/root/T/")
         self.assertEqual((job["UserName"], job["GroupName"], job["EnvironmentVariables"]["HOME"]),
                          ("root", "wheel", "/var/root"))
 
