@@ -2,8 +2,8 @@
 
 Rootkeel can be extended in Python by subclassing its classes and running the subclass in place of
 the built-in one. The classes, methods and arguments on this page are the supported extension
-points. Like the rest of Rootkeel's interfaces they may still change between releases, and the
-release notes say when one does.
+points. They are stable within a minor version: they change only in a new minor or major release,
+and the release notes call out every such change.
 
 ## The agent
 

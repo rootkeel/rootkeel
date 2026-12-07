@@ -131,10 +131,31 @@ class StoreEncryptionTests(unittest.TestCase):
             Store(str(self.path), self.key)
         self.assertEqual(columns(), ["run_id", "machine", "protocol"])
         change(f"PRAGMA user_version={Store.SCHEMA_VERSION}")
+        # Nor is one opened with the wrong key changed.
+        wrong_key = self.root / "wrong-key"
+        wrong_key.write_text(os.urandom(32).hex())
+        with self.assertRaisesRegex(ValueError, "authentication failed"):
+            Store(str(self.path), wrong_key)
+        self.assertEqual(columns(), ["run_id", "machine", "protocol"])
         self.store = Store(str(self.path), self.key)
         self.assertEqual(columns(), ["run_id", "machine", "protocol", "capabilities"])
         self.assertEqual(self.store.one("SELECT * FROM relay_logins"),
                          {"run_id": "run-1", "machine": "m_test", "protocol": 1, "capabilities": None})
+        self.assert_credentials(self.store)
+
+    def test_a_column_added_by_another_process_meanwhile_is_accepted(self):
+        self.populate()
+        self.store.db.close()
+        # Another broker or admin process adds the column between this one's check and its ALTER.
+        real = Store.columns
+        calls = []
+
+        def columns(store, table):
+            calls.append(table)
+            return set() if len(calls) == 1 else real(store, table)
+        with patch.object(Store, "columns", columns):
+            self.store = Store(str(self.path), self.key)
+        self.assertEqual(calls, ["relay_logins", "relay_logins"])
         self.assert_credentials(self.store)
 
     def test_grants_name_their_machine(self):

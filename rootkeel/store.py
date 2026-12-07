@@ -104,24 +104,30 @@ class Store:
     ADDED_COLUMNS = (("relay_logins", "capabilities", "TEXT"),)
 
     def migrate(self):
-        """Stamp a new database with the schema version; check that an existing one opens with this key. Either
-        gains the columns added since (ADDED_COLUMNS)."""
+        """Stamp a new database with the schema version; check that an existing one opens with this key. Only then
+        does either gain the columns added since (ADDED_COLUMNS)."""
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
         if version == 0:
             if any(self.db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() for table, _, _ in self.FIELDS):
                 raise ValueError("Unsupported broker database: it holds rows but no schema version")
             self.db.execute(f"PRAGMA user_version={self.SCHEMA_VERSION}")
+            self.db.commit()
         elif version != self.SCHEMA_VERSION:
             raise ValueError("Unsupported broker database version")
+        else:
+            for table, column, pk in self.FIELDS:
+                for identity, value in self.db.execute(f"SELECT {pk},{column} FROM {table}").fetchall():
+                    self.unseal(value, table + "." + column, identity)
         for table, column, kind in self.ADDED_COLUMNS:
-            if column not in {row["name"] for row in self.db.execute(f"PRAGMA table_info({table})")}:
-                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
-        self.db.commit()
-        if version == 0:
-            return
-        for table, column, pk in self.FIELDS:
-            for identity, value in self.db.execute(f"SELECT {pk},{column} FROM {table}").fetchall():
-                self.unseal(value, table + "." + column, identity)
+            if column not in self.columns(table):
+                try:
+                    self.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+                except sqlite3.OperationalError:
+                    if column not in self.columns(table):
+                        raise
+
+    def columns(self, table):
+        return {row["name"] for row in self.db.execute(f"PRAGMA table_info({table})")}
 
     def decode_row(self, row):
         if row is None:
