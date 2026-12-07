@@ -124,8 +124,9 @@ fi
 [ "$(id -u "$account")" != "$owner_uid" ] || { echo "Choose a shell user other than $account" >&2; exit 1; }
 [ "$(id -u "$account")" -ne 0 ] || { echo "$account must not be root" >&2; exit 1; }
 # Zellij puts its sockets in the owner's temporary directory, where the owner's own zellij looks.
-owner_tmpdir=$(sudo -u "$owner" /usr/bin/getconf DARWIN_USER_TEMP_DIR) && [ -n "$owner_tmpdir" ] \
-  || { echo "Cannot find the temporary directory of $owner" >&2; exit 1; }
+if ! owner_tmpdir=$(sudo -u "$owner" /usr/bin/getconf DARWIN_USER_TEMP_DIR) || [ -z "$owner_tmpdir" ]; then
+  echo "Cannot find the temporary directory of $owner" >&2; exit 1
+fi
 # An upgrade must retire the old jobs before changing their files. The Zellij session and its web
 # server keep running, and the new terminal helper takes them over.
 if [ "$start_mode" = start ]; then
