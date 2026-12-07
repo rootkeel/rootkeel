@@ -591,7 +591,7 @@ class LoginCLITests(unittest.TestCase):
 
 
 class DeviceCLITests(unittest.TestCase):
-    """rt login's device flow, rt device approve, deny and revoke, rt devices, and rt logout of a device."""
+    """rt login's device flow, rt device approve and revoke, rt devices, and rt logout of a device."""
 
     def setUp(self):
         home = tempfile.TemporaryDirectory()
@@ -619,7 +619,7 @@ class DeviceCLITests(unittest.TestCase):
         if path == "/api/device-token":
             answer = self.answers.pop(0)
             if answer:
-                raise self.refused(path, 400, {"error": answer, "error_description": "The sign-in was denied."})
+                raise self.refused(path, 400, {"error": answer, "error_description": "The code expired."})
             return json.dumps({"credential": self.credential, "device": "d_" + "1" * 24, "name": data and "laptop"}).encode()
         if path == "/api/devices":
             return json.dumps({"devices": [{"id": "d_" + "1" * 24, "name": "laptop", "created": 1, "last_used": 2,
@@ -627,7 +627,7 @@ class DeviceCLITests(unittest.TestCase):
                                            {"id": "d_" + "2" * 24, "name": "phone", "created": 1, "current": False}]}).encode()
         if path == "/api/device-lookup":
             return b'{"name": "phone", "requested": 1700000000, "expires": 1700000600}'
-        if path in ("/api/device-approve", "/api/device-deny", "/api/device-revoke"):
+        if path in ("/api/device-approve", "/api/device-revoke"):
             return b'{"ok": true}'
         if path == "/api/state":
             return b'{"machines": [], "grants": []}'
@@ -672,13 +672,12 @@ class DeviceCLITests(unittest.TestCase):
         self.assertIn("or open https://term.test/approve and enter the code", out)
         self.assertEqual(self.calls[1][2], {"name": "work laptop"})
 
-    def test_a_denied_or_expired_login_saves_nothing(self):
-        for answer in ("access_denied", "expired_token"):
-            self.answers = [answer]
-            result, _, err, _ = self.rt("login", "--url", self.origin)
-            self.assertEqual(result, 1)
-            self.assertIn("rt login ended: The sign-in was denied. Nothing was saved.", err)
-            self.assertIsNone(self.saved())
+    def test_an_expired_login_saves_nothing(self):
+        self.answers = ["expired_token"]
+        result, _, err, _ = self.rt("login", "--url", self.origin)
+        self.assertEqual(result, 1)
+        self.assertIn("rt login ended: The code expired. Nothing was saved.", err)
+        self.assertIsNone(self.saved())
 
     def test_the_owner_credential_still_signs_in(self):
         # Asked for, or piped in, or the only way a server (or an older one) offers.
@@ -714,16 +713,15 @@ class DeviceCLITests(unittest.TestCase):
                                  "/dev/null", tty=False)[0], 0)
         self.assertEqual(self.calls[-1][0], "/api/device-approve")
 
-    def test_device_deny_revoke_and_list(self):
+    def test_device_revoke_and_list(self):
         args = ("--url", self.origin, "--credential-file", "/dev/null")
-        self.assertIn("Denied", self.rt("device", "deny", "BCDF-GHJK", *args)[1])
-        self.assertEqual(self.calls[-1][0], "/api/device-deny")
         self.assertIn("Signed out device d_2", self.rt("device", "revoke", "d_" + "2" * 24, *args)[1])
         self.assertEqual(self.calls[-1], ("/api/device-revoke", "", {"id": "d_" + "2" * 24}))
         out = self.rt("devices", *args)[1]
         self.assertRegex(out, r"d_1{24} \*\s+laptop")
         self.assertIn("* this computer", out)
-        for argv in (("device", "approve"), ("device", "list", "x"), ("grants", "one", "two")):
+        for argv in (("device", "approve"), ("device", "deny", "BCDF-GHJK"), ("device", "list", "x"),
+                     ("grants", "one", "two")):
             with self.assertRaises(SystemExit):
                 self.rt(*argv, *args)
 
@@ -732,7 +730,8 @@ class DeviceCLITests(unittest.TestCase):
         self.calls.clear()
         result, out, _, _ = self.rt("logout")
         self.assertEqual(result, 0)
-        self.assertIn("device credential is revoked and deleted", out)
+        self.assertIn("device credential is revoked and deleted, and the session grants and links it issued (such as "
+                      "rt grant --qr links) have ended", out)
         self.assertEqual(self.calls, [("/api/devices", self.credential, None),
                                       ("/api/device-revoke", self.credential, {"id": "d_" + "1" * 24})])
         self.assertIsNone(self.saved())

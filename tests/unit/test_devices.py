@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Device sign-in (rootkeel.devices): rt login's device flow on the broker, device credentials, and the admin CLI's
 device commands and extra commands."""
+import asyncio
 import contextlib
 import io
 import os
@@ -112,18 +113,38 @@ class DeviceSignInTests(BrokerFixture):
         forged = {"Authorization": "Bearer " + devices.PREFIX + "x" * 43}
         self.assertEqual((await self.client.get("/api/state", headers=self.host | forged)).status, 401)
 
-    async def test_codes_expire_and_can_be_denied(self):
+    async def test_a_device_revoked_while_its_grant_is_issued_ends_that_grant(self):
+        result = await self.signed_in()
+        device = {"Authorization": "Bearer " + result["credential"]}
+        agent = self.broker.agent
+
+        async def revoked_meanwhile(machine, path, *args, **kwargs):
+            if path == "/_agent/token":
+                # The operator signs the device out (another process) while the broker waits on the agent.
+                self.assertEqual(devices.revoke(self.broker.store, result["device"], actor="operator"), [])
+            return await agent(machine, path, *args, **kwargs)
+        with patch.object(self.broker, "agent", revoked_meanwhile):
+            response = await self.client.post("/api/grants", headers=self.host | device, json={"session": "main"})
+        self.assertEqual(response.status, 200)
+        grant = await response.json()
+        self.assertEqual(self.broker.ended(self.broker.store.grant(grant["id"])), "device-revoked")
+        for _ in range(30):
+            if self.broker.store.grant(grant["id"])["revoked"]:
+                break
+            await asyncio.sleep(0.1)
+        self.assertEqual(self.broker.store.grant(grant["id"])["revoked"], "device-revoked")
+        response = await self.client.post(self.terminal("/command/login", grant), headers=self.host,
+                                          json={"auth_token": grant["token"]})
+        self.assertEqual(response.status, 401)
+
+    async def test_codes_expire(self):
         with self.clock() as now:
             late = await self.start()
             now[0] += devices.REQUEST_SECONDS
             self.assertEqual(await self.owner_call("device-approve", {"code": late["user_code"]}),
                              (410, devices.REFUSALS["expired"][1]))
             self.assertEqual((await self.poll(late))[1]["error"], "expired_token")
-            denied = await self.start()
-            self.assertEqual((await self.owner_call("device-deny", {"code": denied["user_code"]}))[0], 200)
-            self.assertEqual((await self.poll(denied))[1]["error"], "access_denied")
-            self.assertEqual(await self.owner_call("device-approve", {"code": denied["user_code"]}),
-                             (409, devices.REFUSALS["used"][1]))
+            self.assertEqual((await self.owner_call("device-deny", {"code": late["user_code"]}))[0], 404)
             # Approved just before it expired, a poll just after still receives its credential.
             close = await self.start()
             now[0] += devices.REQUEST_SECONDS - 1

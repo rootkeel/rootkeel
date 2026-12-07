@@ -93,5 +93,5 @@ installer again with a new `machine.json` replaces the old one; revoke the old m
 
 Commands: `login`, `logout`, `machines`, `enrollment`, `enroll FILE`, `grant SESSION`, `grants`,
 `revoke GRANT`, `attach SESSION`, `machine-revoke [MACHINE]`, `audit`, `devices`,
-`device approve CODE`, `device deny CODE`, `device revoke DEVICE`. For any other name, `rt NAME ...`
+`device approve CODE`, `device revoke DEVICE`. For any other name, `rt NAME ...`
 runs `rt-NAME` from your `PATH` with the remaining arguments, the way `git` runs `git-NAME`.

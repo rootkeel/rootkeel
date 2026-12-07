@@ -46,7 +46,7 @@ MAX_MACHINES = 64
 # The API's own names, /api/<name>; Broker.api_actions adds actions under other names.
 API_ACTIONS = frozenset({"audit", "state", "version", "enrollment", "enroll", "grants", "revoke", "machine-revoke",
                          "sign-in", "device-code", "device-token", "devices", "device-lookup", "device-approve",
-                         "device-deny", "device-revoke"})
+                         "device-revoke"})
 # Of those, the ones that need no credential: how to sign in, and rt login's device flow (rootkeel.devices).
 OPEN_ACTIONS = frozenset({"sign-in", "device-code", "device-token"})
 # Codes an owner may look up in ten minutes that match no waiting sign-in.
@@ -523,7 +523,7 @@ class Broker:
             machine = self.machine(owner, data.get("machine"))
             await self.revoke_machine(machine["id"])
             return web.json_response({"ok": True, "machine": machine["id"]})
-        if action in ("device-lookup", "device-approve", "device-deny"):
+        if action in ("device-lookup", "device-approve"):
             return web.json_response(devices.summary(self.device_request(owner, action, data.get("code"))))
         if action == "device-revoke":
             device = data.get("id")
@@ -565,11 +565,11 @@ class Broker:
         return web.json_response({"credential": credential, "device": device["id"], "name": device["name"]})
 
     def device_request(self, owner, action, code):
-        """Look up, approve or deny the waiting sign-in this code names, for this owner."""
+        """Look up or approve the waiting sign-in this code names, for this owner."""
         failures = self.lookup_failures.setdefault(owner, deque(maxlen=DEVICE_LOOKUP_FAILURES))
         if len(failures) == DEVICE_LOOKUP_FAILURES and time.monotonic() - failures[0] < 600:
             raise web.HTTPTooManyRequests(text="Too many codes that matched no waiting sign-in; wait ten minutes")
-        step = {"device-lookup": devices.claim, "device-approve": devices.approve, "device-deny": devices.deny}[action]
+        step = {"device-lookup": devices.claim, "device-approve": devices.approve}[action]
         try:
             return step(self.store, owner, code)
         except devices.Refused as refusal:

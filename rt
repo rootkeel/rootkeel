@@ -653,7 +653,7 @@ def credential_login(args, base):
 
 def logout(args, base):
     """Delete rt's own saved credential for base (never a file you named). A device credential is revoked on the
-    server first; the owner credential stays valid."""
+    server first, which ends the session grants it issued; the owner credential stays valid."""
     path = credential_path(base)
     if not path.is_file():
         print(f"rt is not signed in to {host_key(base)} on this computer; nothing to do.", file=sys.stderr)
@@ -671,7 +671,8 @@ def logout(args, base):
         print(f"Signed out of {host_key(base)}: this computer no longer keeps its owner credential. To make the credential "
               "itself stop working, rotate it on the server (docs/operations.md).")
     elif device:
-        print(f"Signed out of {host_key(base)}: this computer's device credential is revoked and deleted.")
+        print(f"Signed out of {host_key(base)}: this computer's device credential is revoked and deleted, and the "
+              "session grants and links it issued (such as rt grant --qr links) have ended.")
     else:
         print(f"Deleted this computer's device credential for {host_key(base)}, but the server could not revoke it. "
               "From another computer, rt devices lists it and rt device revoke ID signs it out.", file=sys.stderr)
@@ -720,8 +721,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=ACTIONS)
     parser.add_argument("target", nargs="?", help="session name, grant id, machine, or enrollment output filename; "
-                                                  "device: approve, deny or revoke")
-    parser.add_argument("value", nargs="?", help="device approve, deny: the code rt login shows; device revoke: the device id")
+                                                  "device: approve or revoke")
+    parser.add_argument("value", nargs="?", help="device approve: the code rt login shows; device revoke: the device id")
     parser.add_argument("--url", default=os.environ.get("RT_URL"))
     parser.add_argument("--credential-file", default=os.environ.get("RT_CREDENTIAL_FILE"))
     parser.add_argument("--ca-cert", default=os.environ.get("RT_CA_CERT"))
@@ -804,24 +805,23 @@ def show_qr(grant, session, base, api):
 
 
 def device_command(args, parser, api):
-    """rt device approve|deny CODE, rt device revoke DEVICE."""
-    if args.target not in ("approve", "deny", "revoke") or not args.value:
-        parser.error("device needs approve CODE, deny CODE or revoke DEVICE")
+    """rt device approve CODE, rt device revoke DEVICE."""
+    if args.target not in ("approve", "revoke") or not args.value:
+        parser.error("device needs approve CODE or revoke DEVICE")
     if args.target == "revoke":
         json.loads(api("/api/device-revoke", {"id": args.value}))
         print(f"Signed out device {args.value}: its credential no longer works, and the session grants it issued ended.")
         return 0
     found = json.loads(api("/api/device-lookup", {"code": args.value}))
     print(f"Sign-in of {printable(found.get('name'), 64)}, asked {when(found.get('requested'))}.")
-    if args.target == "approve" and not args.yes:
+    if not args.yes:
         if not sys.stdin.isatty():
             parser.error("device approve asks first; add --yes to approve without asking")
         if input("Approve it, so that computer can use this server as you? [y/N] ").strip().lower() not in ("y", "yes"):
             print("Not approved; the code works until it expires.")
             return 1
-    api("/api/device-" + args.target, {"code": args.value})
-    print("Approved: rt login there finishes within a few seconds." if args.target == "approve" else
-          "Denied: rt login there stops.")
+    api("/api/device-approve", {"code": args.value})
+    print("Approved: rt login there finishes within a few seconds.")
     return 0
 
 

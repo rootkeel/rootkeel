@@ -489,7 +489,8 @@ rt device approve BCDF-GHJK
 `rt device approve` shows the name of the computer that asked, and when, before it approves. Approve
 only a code you started yourself. The new computer then gets its own credential. `rt devices` lists
 the computers signed in this way, and `rt device revoke DEVICE` signs one out and ends the session
-grants it issued. The operator can also approve a code on the server, in the broker's container:
+grants it issued; on a computer signed in this way, `rt logout` does the same for itself, so the
+session grants and links it issued, such as `rt grant --qr` links, end too. The operator can also approve a code on the server, in the broker's container:
 `python3 -m rootkeel.admin device-approve BCDF-GHJK`.
 
 ## 11. Share a machine
@@ -925,8 +926,8 @@ it; stop it, or bind Rootkeel elsewhere with `RT_HTTPS_BIND` and `RT_PUBLIC_PORT
   `rt login --owner-credential` again.
 - `refused (401): This computer was signed out (its device was revoked); run rt login again`: the
   computer's sign-in was revoked. Run `rt login` and approve its new code.
-- `rt login ended: The code expired after 10 minutes …` or `… The sign-in was denied.`: nobody
-  approved the code in time, or it was denied. Run `rt login` again.
+- `rt login ended: The code expired after 10 minutes …`: nobody approved the code in time. Run
+  `rt login` again.
 - `rt refused (401): Enrollment code invalid or consumed`: the enrollment code was mistyped, already
   used, or older than five minutes. Get a new one with `rt enrollment`.
 - `rt enrollment refused (409): An enrolled machine is already named devbox`: pick another name, or

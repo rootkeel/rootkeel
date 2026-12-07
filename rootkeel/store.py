@@ -83,7 +83,7 @@ class Store:
         CREATE TABLE IF NOT EXISTS device_requests (
           hash TEXT PRIMARY KEY, user_hash TEXT UNIQUE NOT NULL, name TEXT NOT NULL, client TEXT,
           requested REAL NOT NULL, expires REAL NOT NULL, polled REAL, owner TEXT,
-          approved REAL, denied REAL, used REAL, device TEXT);
+          approved REAL, used REAL, device TEXT);
         CREATE TABLE IF NOT EXISTS devices (
           id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, owner TEXT NOT NULL, name TEXT NOT NULL,
           created REAL NOT NULL, last_used REAL, revoked REAL);
@@ -214,8 +214,9 @@ class Store:
                                                    owner or "", device))
 
     def grant(self, grant_id):
-        return self.one("SELECT g.*,m.secret,m.enabled,m.owner,m.name AS machine_name "
-                        "FROM grants g JOIN machines m ON m.id=g.machine WHERE g.id=?", (grant_id,))
+        return self.one("SELECT g.*,m.secret,m.enabled,m.owner,m.name AS machine_name,d.revoked AS device_revoked "
+                        "FROM grants g JOIN machines m ON m.id=g.machine LEFT JOIN devices d ON d.id=g.device "
+                        "WHERE g.id=?", (grant_id,))
 
     def ends(self, grant):
         """When an operator lifetime limit ends this grant, or None: by default a grant has no end."""
@@ -224,8 +225,8 @@ class Store:
     def invalid(self, grant):
         """Why a grant no longer admits anyone, or None.
 
-        Only administrative acts end a grant by default: a revoke, or its machine
-        revoked. Time ends one only when the operator opted into a limit. The
+        Only administrative acts end a grant by default: a revoke, its machine
+        revoked, or the device that issued it revoked. Time ends one only when the operator opted into a limit. The
         grants table's expires and idle columns record the limits at issuance
         and are not consulted.
         """
@@ -233,6 +234,8 @@ class Store:
             return "machine-revoked"
         if grant["revoked"]:
             return grant["revoked"]
+        if grant["device_revoked"]:
+            return "device-revoked"
         ends = self.ends(grant)
         if ends is not None and time.time() >= ends:
             return "expired"

@@ -79,7 +79,7 @@ def device_name(value):
 
 def start(store, name, client):
     """A new sign-in request from this client (a digest of its address): the codes rt shows and polls with."""
-    now, pending = time.time(), "used IS NULL AND denied IS NULL AND expires>?"
+    now, pending = time.time(), "used IS NULL AND expires>?"
     if store.one("SELECT COUNT(*) AS n FROM device_requests WHERE client=? AND " + pending, (client, now))["n"] >= CLIENT_PENDING:
         raise Refused(429, f"Too many sign-ins from your address are waiting for approval; approve them or wait "
                            f"{REQUEST_SECONDS // 60} minutes")
@@ -108,8 +108,6 @@ def poll(store, device_code):
     store.execute("UPDATE device_requests SET polled=? WHERE hash=?", (now, row["hash"]))
     if row["used"]:
         raise Pending("invalid_grant", "This code was already used; run rt login again.")
-    if row["denied"]:
-        raise Pending("access_denied", "The sign-in was denied.")
     if row["expires"] + (GRACE if row["approved"] else 0) <= now:
         raise Pending("expired_token", f"The code expired after {REQUEST_SECONDS // 60} minutes; run rt login again.")
     if row["polled"] and now - row["polled"] < INTERVAL - 0.5:
@@ -132,7 +130,7 @@ def claim(store, owner, code):
     """The waiting request this user code names, held for this owner from now on; refused with a reason otherwise."""
     code, now = user_code(code), time.time()
     row = store.one("SELECT * FROM device_requests WHERE user_hash=?", (digest(code),)) if code else None
-    reason = ("unknown" if not row else "used" if row["approved"] or row["denied"] or row["used"] else
+    reason = ("unknown" if not row else "used" if row["approved"] or row["used"] else
               "expired" if row["expires"] <= now else "other-owner" if row["owner"] not in (None, owner) else None)
     # The first owner to look a code up holds it: no other owner can approve it afterwards.
     if not reason and store.execute("UPDATE device_requests SET owner=? WHERE hash=? AND (owner IS NULL OR owner=?)",
@@ -147,17 +145,10 @@ def approve(store, owner, code, actor="owner"):
     """Approve the waiting request: rt's next poll receives a credential for this owner."""
     row = claim(store, owner, code)
     if store.execute("UPDATE device_requests SET approved=? WHERE hash=? AND owner=? AND approved IS NULL "
-                     "AND denied IS NULL AND used IS NULL AND expires>?",
+                     "AND used IS NULL AND expires>?",
                      (time.time(), row["hash"], owner, time.time())).rowcount != 1:
         raise Refused(*REFUSALS["used"])
     store.audit("device-approved", actor=actor, owner=owner)
-    return row
-
-
-def deny(store, owner, code, actor="owner"):
-    row = claim(store, owner, code)
-    store.execute("UPDATE device_requests SET denied=? WHERE hash=?", (time.time(), row["hash"]))
-    store.audit("device-denied", actor=actor, owner=owner)
     return row
 
 
