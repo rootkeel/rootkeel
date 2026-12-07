@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import hmac
+import html
 import ipaddress
 import json
 import os
@@ -40,8 +41,10 @@ COOKIE_AGE = 400 * 86400
 PERMANENT_EXPIRES = 100 * 365 * 86400
 # Stored sign-ins per grant; a new sign-in beyond this evicts the least recently used one.
 MAX_COOKIES = 32
-# Enrolled machines per owner.
+# Enrolled machines per owner (Broker.machine_slots).
 MAX_MACHINES = 64
+# The API's own names, /api/<name>; Broker.api_actions adds actions under other names.
+API_ACTIONS = frozenset({"audit", "state", "version", "enrollment", "enroll", "grants", "revoke", "machine-revoke"})
 ENROLLMENT_SECONDS = 300
 # Authentication attempts (grant sign-ins, enrollment) allowed per client address in any minute, and how many
 # client addresses are remembered; beyond that the least recently seen is forgotten.
@@ -133,7 +136,8 @@ class Broker:
         if len(self.owner) < 32:
             raise ValueError("Owner credential must contain at least 32 characters")
         self.owner_id = OWNER_ID
-        self.store = Store(os.environ.get("RT_DB", "/data/broker.sqlite"), limits=config.grant_limits(os.environ))
+        self.store = Store(os.environ.get("RT_DB", "/data/broker.sqlite"), limits=config.grant_limits(os.environ),
+                           extensions=self.store_extensions())
         self.environment = settings["environment"]
         self.origin = settings["origin"]
         self.port = settings["public_port"]
@@ -153,7 +157,87 @@ class Broker:
         self.locks = {}
         self.attempts = {}  # client address -> deque of attempt times, least recently seen first
         self.client = None
-        self.tasks = []
+        self.running = []  # the tasks() started with the broker
+
+    # Extension points (docs/extending.md): a subclass overrides these; each default is the single owner's behaviour.
+
+    async def authenticate(self, request):
+        """The owner an API request acts for; refuses it when its credential is not valid."""
+        if not hmac.compare_digest(request.headers.get("Authorization", "").encode(), ("Bearer " + self.owner).encode()):
+            raise web.HTTPUnauthorized(text="Owner credential required")
+        return self.owner_id
+
+    async def admit(self, owner, action, request):
+        """Whether the owner may take this API action now: raise an HTTP error to refuse it. Admits every action."""
+
+    def machine_slots(self, owner):
+        """How many enabled machines this owner may have enrolled."""
+        return MAX_MACHINES
+
+    def owner_host(self, owner):
+        """The hostname that serves this owner's terminals; host_owner maps it back."""
+        return self.terminal_host
+
+    async def grant_issued(self, grant, request):
+        """Called once a grant is stored, before it is returned to the owner who asked for it."""
+
+    def grant_ended(self, grant):
+        """Why this grant no longer admits anyone, beyond a revoke, its machine revoked or an operator time limit; None
+        while it still does. A reason ends the grant as a revoke does (invalidate)."""
+        return None
+
+    async def machine_revoked(self, mid):
+        """Called once the broker has revoked a machine and ended its grants (the operator CLI, another process, does
+        not call it)."""
+
+    async def relay_login(self, machine, run_id, meta):
+        """Called once a machine's agent logged in to the relay with its credential: the machine, the login's run id,
+        and the metadata the agent announced. It runs while the relay waits for the broker's answer."""
+
+    def api_actions(self):
+        """More owner API actions, /api/<name>: {name: (handler, needs_auth)}. The handler is called as
+        handler(request, owner), with owner None when needs_auth is false; then its requests count against the
+        authentication rate limit. The API's own names (API_ACTIONS) are reserved."""
+        return {}
+
+    def grant_routes(self):
+        """More routes under a grant's path, /g/<grant><path>: {path: handler}, called as handler(request, grant) for
+        a grant that exists and belongs to the terminal host's owner, whether or not it has ended. Paths starting with
+        /_ cannot be mistaken for Zellij's."""
+        return {}
+
+    def page_parts(self):
+        """The pieces of the broker's own pages: the product name (title, logo text), the header's brand and any links
+        after it, as HTML."""
+        return {"name": "Rootkeel", "brand": '<span class="mark" aria-hidden="true">&gt;_</span>Rootkeel', "links": ""}
+
+    def static_assets(self):
+        """Files the broker serves on both hosts, by path: {path: (file, content type)}. The broker's pages use these
+        paths, so mapping one to another file changes the look of every page."""
+        return {"/_rt.css": (SHELL_CSS, "text/css"),
+                "/_rt_favicon.ico": (FAVICON_ICO, "image/x-icon"),
+                "/_rt_favicon.png": (FAVICON_PNG, "image/png"),
+                "/_rt_apple-touch-icon.png": (APPLE_TOUCH_ICON, "image/png"),
+                "/_rt_logo.png": (PAGE_LOGO, "image/png")}
+
+    def listeners(self):
+        """More listeners, beside the public (8080) and the relay policy (8081) ones: [(port, aiohttp application)]."""
+        return []
+
+    def tasks(self):
+        """The coroutines that run as long as the broker does."""
+        return [self.sweep(), self.cleanup_tokens()]
+
+    def store_extensions(self):
+        """The extensions (rootkeel.store.Extension) whose tables the broker's database also keeps."""
+        return []
+
+    def owner_origin(self, owner):
+        return config.origin(self.owner_host(owner), self.port)
+
+    def ended(self, grant):
+        """Why a grant no longer admits anyone (Store.invalid, then grant_ended), or None."""
+        return self.store.invalid(grant) or self.grant_ended(grant)
 
     def host_owner(self, value):
         """None on the public host, the owner on the owner's terminal host; any other host is refused."""
@@ -164,13 +248,8 @@ class Broker:
             raise web.HTTPForbidden(text="Host not allowed")
         if name == self.public_host:
             return None
-        if name != self.terminal_host:
+        if name != self.owner_host(self.owner_id):
             raise web.HTTPForbidden(text="Host not allowed")
-        return self.owner_id
-
-    def owner_auth(self, request):
-        if not hmac.compare_digest(request.headers.get("Authorization", "").encode(), ("Bearer " + self.owner).encode()):
-            raise web.HTTPUnauthorized(text="Owner credential required")
         return self.owner_id
 
     async def json_body(self, request):
@@ -307,7 +386,7 @@ class Broker:
         """The agent revokes every Zellij token when it restarts; a live grant gets a fresh one."""
         async with self.locks.setdefault(grant["id"], asyncio.Lock()):
             current = self.store.grant(grant["id"])
-            if self.store.invalid(current):
+            if self.ended(current):
                 raise web.HTTPUnauthorized(text="Grant ended")
             if current["backend_token"] == grant["backend_token"]:
                 token = await self.agent({"id": grant["machine"], "secret": grant["secret"]}, "/_agent/token",
@@ -316,13 +395,21 @@ class Broker:
                 self.store.execute("UPDATE grants SET backend_name=?,backend_token=?,cleaned=0 WHERE id=?",
                                    (token["name"], self.store.seal(token["token"], "grants.backend_token", grant["id"]), grant["id"]))
                 current = self.store.grant(grant["id"])
-                if self.store.invalid(current):
+                if self.ended(current):
                     raise web.HTTPUnauthorized(text="Grant ended")
             return current
 
     async def admin(self, request):
         action = request.match_info["action"]
-        owner = self.owner_auth(request)
+        extra = self.api_actions().get(action) if action not in API_ACTIONS else None
+        if extra and not extra[1]:
+            if self.rate_limited(await self.client_address(request)):
+                raise web.HTTPTooManyRequests(text="Authentication rate limit reached")
+            return await extra[0](request, None)
+        owner = await self.authenticate(request)
+        await self.admit(owner, action, request)
+        if extra:
+            return await extra[0](request, owner)
         if request.method == "GET" and action == "audit":
             return web.json_response([dict(r) for r in self.store.all(
                 "SELECT * FROM audit WHERE owner=? ORDER BY seq DESC LIMIT 1000", (owner,))])
@@ -341,8 +428,7 @@ class Broker:
             name = machine_name(data.get("name"))
             if self.name_taken(owner, name):
                 raise web.HTTPConflict(text=f"An enrolled machine is already named {name}")
-            if self.store.one("SELECT COUNT(*) AS n FROM machines WHERE enabled=1 AND owner=?", (owner,))["n"] >= MAX_MACHINES:
-                raise web.HTTPConflict(text=f"Machine limit reached: {MAX_MACHINES} enrolled machines. Revoke one first")
+            self.check_slots(owner)
             code = secrets.token_urlsafe(32)
             self.store.execute("INSERT INTO enrollments(hash,expires,owner,name) VALUES(?,?,?,?)",
                                (digest(code), time.time() + ENROLLMENT_SECONDS, owner, name))
@@ -386,8 +472,9 @@ class Broker:
                                 now, ends or 0, self.store.limits["idle"], now, token["name"],
                                 self.store.seal(token["token"], "grants.backend_token", gid)))
             self.store.audit("grant-issued", machine=machine["id"], session=session, grant_id=gid)
+            await self.grant_issued(self.store.grant(gid), request)
             return web.json_response({"id": gid, "token": secret, "machine": machine["id"], **self.expiry({"issued": now}),
-                                      "url": self.terminal_origin + "/g/" + gid + "/" + session})
+                                      "url": self.owner_origin(owner) + "/g/" + gid + "/" + session})
         if action == "revoke":
             grant = self.store.grant(data.get("id", "")) if isinstance(data.get("id"), str) else None
             if not grant or grant["owner"] != owner:
@@ -400,11 +487,17 @@ class Broker:
             return web.json_response({"ok": True, "machine": machine["id"]})
         raise web.HTTPNotFound()
 
+    def check_slots(self, owner):
+        slots = self.machine_slots(owner)
+        if self.store.one("SELECT COUNT(*) AS n FROM machines WHERE enabled=1 AND owner=?", (owner,))["n"] >= slots:
+            raise web.HTTPConflict(text=f"Machine limit reached: {slots} enrolled machines. Revoke one first")
+
     async def revoke_machine(self, mid, actor="owner"):
         self.store.execute("UPDATE machines SET enabled=0 WHERE id=?", (mid,))
         for row in self.store.all("SELECT id FROM grants WHERE machine=? AND revoked IS NULL", (mid,)):
             await self.invalidate(self.store.grant(row["id"]), "machine-revoked", actor)
         self.store.audit("machine-revoked", actor=actor, machine=mid)
+        await self.machine_revoked(mid)
 
     def machine_config(self, mid, secret, name=None):
         """machine.json: the credential is valid only on this environment's relay; the agent dials exactly this target."""
@@ -423,6 +516,8 @@ class Broker:
             raise web.HTTPUnauthorized(text="Enrollment code invalid or consumed")
         if self.name_taken(record["owner"], record["name"]):
             raise web.HTTPConflict(text=f"An enrolled machine is already named {record['name']}")
+        # The owner may have enrolled other machines since the code was issued.
+        self.check_slots(record["owner"])
         mid, secret = "m_" + secrets.token_hex(12), secrets.token_urlsafe(32)
         with self.store.db:
             # Spent once, even by two racing requests.
@@ -458,6 +553,7 @@ class Broker:
                                    (content["run_id"], machine["id"], protocol,
                                     announced_capabilities(meta.get("capabilities"))))
                 self.store.audit("relay-login", actor="machine", machine=machine["id"])
+                await self.relay_login(machine, content["run_id"], meta)
                 return web.json_response({"unchange": False, "content": content})
         else:
             user = content.get("user", {})
@@ -488,7 +584,7 @@ class Broker:
             raise web.HTTPBadRequest()
         row = self.store.one("SELECT id FROM grants WHERE hash=?", (digest(token),))
         grant = self.store.grant(row["id"]) if row else None
-        if self.store.invalid(grant) or grant["id"] != match[1]:
+        if self.ended(grant) or grant["id"] != match[1]:
             self.store.audit("login-denied", outcome="denied")
             return web.json_response({"success": False, "message": "Grant invalid or ended"}, status=401)
         return await self.sign_in(grant, "browser" if request.headers.get("Origin") else "native", "login")
@@ -497,7 +593,7 @@ class Broker:
         """A new cookie for this grant. Sign-ins never run out: beyond MAX_COOKIES the least recently used is evicted."""
         backend = await self.backend_login(grant)
         # Recheck after network awaits; revocation must win a racing login.
-        if self.store.invalid(self.store.grant(grant["id"])):
+        if self.ended(self.store.grant(grant["id"])):
             raise web.HTTPUnauthorized(text="Grant ended")
         # Keep sign-ins with an open socket, then the most recently used; evict the rest beyond the cap.
         stored = self.store.all("SELECT hash,used FROM cookies WHERE grant_id=?", (grant["id"],))
@@ -538,7 +634,7 @@ class Broker:
         match = GRANT_PATH.fullmatch(request.path)
         cookie = self.grant_cookie(request, match[1]) if match else None
         grant = self.store.grant(cookie["grant_id"]) if cookie else None
-        if self.store.invalid(grant):
+        if self.ended(grant):
             raise web.HTTPUnauthorized(text="Grant invalid or ended")
         if cookie["kind"] == "browser" and match[2].startswith("/ws/") and request.headers.get("Origin") != request["origin"]:
             raise web.HTTPForbidden(text="Exact browser Origin required")
@@ -556,17 +652,12 @@ class Broker:
                 self.store.execute("UPDATE cookies SET backend_cookie=?,renewed=? WHERE hash=?",
                                    (self.store.seal(backend, "cookies.backend_cookie", cookie["hash"]), time.time(), cookie["hash"]))
                 cookie = self.store.one("SELECT * FROM cookies WHERE hash=?", (cookie["hash"],))
-        if self.store.invalid(self.store.grant(grant["id"])):
+        if self.ended(self.store.grant(grant["id"])):
             raise web.HTTPUnauthorized(text="Grant ended")
         return grant, cookie
 
     async def proxy(self, request):
-        if request.method == "GET" and request.path == "/_rt.css":
-            return web.FileResponse(SHELL_CSS, headers={"Content-Type": "text/css"})
-        static = {"/_rt_favicon.ico": (FAVICON_ICO, "image/x-icon"),
-                  "/_rt_favicon.png": (FAVICON_PNG, "image/png"),
-                  "/_rt_apple-touch-icon.png": (APPLE_TOUCH_ICON, "image/png"),
-                  "/_rt_logo.png": (PAGE_LOGO, "image/png")}
+        static = self.static_assets()
         if request.method == "GET" and request.path in static:
             path, content_type = static[request.path]
             return web.FileResponse(path, headers={"Content-Type": content_type})
@@ -589,14 +680,17 @@ class Broker:
             if request.method == "GET" and (path == "/" or NAME.fullmatch(path[1:])):
                 return self.signin(link=True)
             raise web.HTTPUnauthorized(text="Grant invalid or ended")
+        route = self.grant_routes().get(path)
+        if route:
+            return await route(request, grant)
         request["terminal_path"] = path
         request["terminal_raw_path"] = request.raw_path[len("/g/" + gid):]
         if path == "/command/login" and request.method == "POST":
             return await self.login(request)
         page = request.method == "GET" and (path == "/" or path == "/" + grant["session"])
         presented = self.grant_cookie(request, gid) if page else None
-        if page and (self.store.invalid(grant) or not presented):
-            return self.signin(gid if not self.store.invalid(grant) else None, link=True)
+        if page and (self.ended(grant) or not presented):
+            return self.signin(gid if not self.ended(grant) else None, link=True)
         public = request.method == "GET" and (page or path == "/info/version" or path.startswith("/assets/"))
         if not public and path not in ("/session", "/session-list", "/ws/control") and not path.startswith("/ws/terminal/"):
             raise web.HTTPNotFound()
@@ -633,12 +727,14 @@ class Broker:
                 '<button type="submit" class="primary">Sign in</button></form>')
         if gid or link:
             content += '<p role="status" aria-live="polite"></p><script src="./_signin.js" defer></script>'
+        parts = self.page_parts()
+        name = html.escape(parts["name"])
         return web.Response(text='<!doctype html><html lang="en"><head><meta charset="utf-8">'
                             '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">'
-                            '<title>Rootkeel sign-in</title>' + ICON_LINKS + '<link rel="stylesheet" href="/_rt.css">'
-                            '</head><body><header class="shell"><span class="brand"><span class="mark" aria-hidden="true">&gt;_</span>Rootkeel</span>'
-                            '</header><main><section class="panel page"><img class="page-logo" src="/_rt_logo.png" alt="Rootkeel"><h1>' + heading + '</h1>' + content
-                            + '</section></main></body></html>',
+                            '<title>' + name + ' sign-in</title>' + ICON_LINKS + '<link rel="stylesheet" href="/_rt.css">'
+                            '</head><body><header class="shell"><span class="brand">' + parts["brand"] + '</span>' + parts["links"]
+                            + '</header><main><section class="panel page"><img class="page-logo" src="/_rt_logo.png" alt="' + name
+                            + '"><h1>' + heading + '</h1>' + content + '</section></main></body></html>',
                             content_type="text/html", headers={"Content-Security-Policy":
                             "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; "
                             "form-action 'self'; frame-ancestors 'none'"})
@@ -656,14 +752,14 @@ class Broker:
                 self.sockets.setdefault(grant["id"], {})[socket] = transport
                 self.cookie_sockets.setdefault(cookie["hash"], {})[socket] = transport
                 # An expiry/revoke or eviction during the upstream handshake closes immediately.
-                if self.store.invalid(self.store.grant(grant["id"])) or \
+                if self.ended(self.store.grant(grant["id"])) or \
                         not self.store.one("SELECT hash FROM cookies WHERE hash=?", (cookie["hash"],)):
                     transport.close()
                 self.store.audit("attach", machine=grant["machine"], session=grant["session"], grant_id=grant["id"])
 
             def touch():
                 # Only inbound terminal bytes: not output, ping/pong or control traffic.
-                if not self.store.invalid(self.store.grant(grant["id"])):
+                if not self.ended(self.store.grant(grant["id"])):
                     self.store.execute("UPDATE grants SET last_input=? WHERE id=? AND revoked IS NULL", (time.time(), grant["id"]))
                     self.store.execute("UPDATE cookies SET used=? WHERE hash=?", (time.time(), cookie["hash"]))
             try:
@@ -712,14 +808,14 @@ class Broker:
         while True:
             for row in self.store.all("SELECT id FROM grants WHERE revoked IS NULL"):
                 grant = self.store.grant(row["id"])
-                reason = self.store.invalid(grant)
+                reason = self.ended(grant)
                 if reason:
                     await self.invalidate(grant, reason)
             for gid in list(self.sockets):
                 grant = self.store.grant(gid)
-                if self.store.invalid(grant):
+                if self.ended(grant):
                     if grant:
-                        await self.invalidate(grant, self.store.invalid(grant))
+                        await self.invalidate(grant, self.ended(grant))
                     else:
                         for transport in self.sockets.get(gid, {}).values():
                             if transport:
@@ -745,14 +841,14 @@ class Broker:
     async def start(self, app):
         self.client = ClientSession(cookie_jar=DummyCookieJar(), timeout=ClientTimeout(total=5),
                                     auto_decompress=False)
-        self.tasks = [asyncio.create_task(self.sweep()), asyncio.create_task(self.cleanup_tokens())]
+        self.running = [asyncio.create_task(task) for task in self.tasks()]
 
     async def stop(self, app):
         for sockets in self.sockets.values():
             for transport in sockets.values():
                 if transport:
                     transport.close()
-        for task in self.tasks:
+        for task in self.running:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
@@ -802,7 +898,7 @@ class Broker:
     @web.middleware
     async def security(self, request, handler):
         owner = request["terminal_owner"] = self.host_owner(request.host)
-        request["origin"] = self.origin if owner is None else self.terminal_origin
+        request["origin"] = self.origin if owner is None else self.owner_origin(owner)
         if owner is not None and request.path.startswith("/api/"):
             raise web.HTTPNotFound()
         if request.path.endswith("/command/login") or request.path in ("/api/enroll", "/api/enrollment"):
@@ -832,16 +928,20 @@ def application(broker):
     return public
 
 
-async def main():
+async def main(broker_class=Broker):
+    """Runs the broker, or a subclass of Broker, until it is stopped."""
     try:
-        broker = Broker()
+        broker = broker_class()
     except config.ConfigError as error:
         raise SystemExit("Broker configuration invalid:\n  - " + "\n  - ".join(error.problems)) from None
     # Private policy has no public route. Network membership grants relay access.
     private = web.Application(client_max_size=16384)
     private.router.add_post("/_frp", broker.policy)
-    runners = [web.AppRunner(application(broker), access_log=None), web.AppRunner(private, access_log=None)]
-    for runner, port in zip(runners, (8080, 8081)):
+    listeners = [(8080, application(broker)), (8081, private)] + broker.listeners()
+    runners = []
+    for port, app in listeners:
+        runner = web.AppRunner(app, access_log=None)
+        runners.append(runner)
         await runner.setup()
         await web.TCPSite(runner, "0.0.0.0", port).start()
     try:

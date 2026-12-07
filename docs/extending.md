@@ -54,6 +54,106 @@ takes the same argument. The helper's peer check covers them too: with `RT_TERMI
 only the agent's uid may call them. The helper runs as the shared account, so its routes can do
 only what that account can.
 
+## The broker
+
+`rootkeel.broker.Broker` serves the owner API, the sign-in pages and the terminals, and answers the
+relay's login checks. Run a subclass with `rootkeel.broker.main(broker_class)`, as
+`python3 -m mybroker` in place of `python3 -m rootkeel.broker`. Each method below keeps the
+built-in behaviour by default: one owner, who signs in with the owner credential. A subclass
+overrides only what it needs. Handlers are aiohttp handlers; to refuse a request, raise an aiohttp
+HTTP error such as `web.HTTPForbidden`.
+
+Who acts, and on which host:
+
+- `async authenticate(request)` returns the owner that an owner API request acts for, or refuses
+  it. By default it checks the owner credential.
+- `async admit(owner, action, request)` may refuse an action (`/api/<action>`) once its owner is
+  known and before anything starts. By default it admits every action.
+- `machine_slots(owner)` is how many enabled machines the owner may have, 64 by default. It is
+  checked when an enrollment code is issued and again when the code is used.
+- `owner_host(owner)` is the hostname that serves the owner's terminals: grant URLs and the browser
+  origin check use it. By default it is the configured terminal hostname. `host_owner(host)` maps a
+  request's `Host` header back: `None` for the public host, the owner for that owner's host, and a
+  refusal for any other. With owners on hosts of their own, override both.
+
+Events, each called once the broker has done its part:
+
+- `async grant_issued(grant, request)`: a grant was stored, before it is returned to the owner.
+- `grant_ended(grant)` returns why a grant no longer admits anyone, or `None` while it still does.
+  A reason ends the grant as a revoke does: its sockets close within a second, and the reason is
+  recorded as its `revoked` value. By default only a revoke, a revoked machine or an operator time
+  limit ends a grant.
+- `async machine_revoked(machine_id)`: the owner revoked a machine and its grants ended. The
+  operator CLI, which runs in another process, does not call it.
+- `async relay_login(machine, run_id, meta)`: a machine's agent logged in to the relay with a valid
+  credential, announcing `meta`. The relay waits while it runs, so keep it short.
+
+More routes and pages:
+
+- `api_actions()` returns more owner API actions, `{name: (handler, needs_auth)}`, each served as
+  `/api/<name>` for any method and called as `handler(request, owner)`. When `needs_auth` is false
+  the handler is called with `owner=None` and without `authenticate` or `admit`, and its requests
+  count against the authentication rate limit. The built-in actions keep their names.
+- `grant_routes()` returns more routes under a grant's path, `{path: handler}`, served as
+  `/g/<grant><path>` and called as `handler(request, grant)`. They run for a grant that exists and
+  belongs to the host's owner, whether or not it has ended and before any sign-in check, so a
+  handler decides who may use it. Start each path with `/_` so it cannot shadow a Zellij path.
+- `page_parts()` returns the pieces of the broker's own pages: `name` (plain text, used in the
+  title and the logo's alternative text) and `brand` and `links` (HTML, the header's brand and
+  any links after it).
+- `static_assets()` returns the files served on both hosts, `{path: (file, content type)}`. The
+  pages use `/_rt.css`, `/_rt_logo.png` and the icon paths, so mapping one of them to another
+  file restyles every page.
+
+More running parts:
+
+- `listeners()` returns more listeners beside the public (8080) and relay policy (8081) ones,
+  `[(port, aiohttp application)]`. They listen on every address, like the built-in ones.
+- `tasks()` returns the coroutines that run as long as the broker does. Extend the base class's
+  list, which holds the broker's own upkeep.
+- `store_extensions()` returns the extensions whose tables the broker's database also keeps; see
+  the next section.
+
+```python
+# mybroker.py
+import asyncio
+
+from aiohttp import web
+from rootkeel import broker
+
+
+class MyBroker(broker.Broker):
+    def api_actions(self):
+        return super().api_actions() | {"ping": (self.ping, True)}
+
+    async def ping(self, request, owner):
+        return web.json_response({"owner": owner})
+
+
+if __name__ == "__main__":
+    asyncio.run(broker.main(MyBroker))
+```
+
+## The store
+
+A broker subclass can keep tables of its own in the broker's database. `store_extensions()`
+returns `rootkeel.store.Extension(name, migrations, fields=())` values:
+
+- `name` is lowercase letters, digits and underscores, starting with a letter, and different for
+  each extension. Prefix your tables with it.
+- `migrations` is a list, in order. Each migration is one SQL statement, or a list of statements
+  applied together. When the broker opens its database it applies the ones not yet applied, each in
+  a transaction of its own, and records how many were (the extension's version). A failed migration
+  leaves the database as it was before it. Only ever append to the list. A database whose version is
+  higher than the list is long is refused, so an older broker never opens tables it does not know.
+- `fields` lists the values the extension seals, as `(table, column, key column)`. Seal a value
+  with `self.store.seal(value, "table.column", key)` and open it with `self.store.unseal(...)`.
+  Opening the database checks that each sealed value opens with the key, as it does for the
+  broker's own.
+
+The broker's own tables, and the `extension_versions` table that records each extension's version,
+are not part of this interface.
+
 ## Capabilities
 
 At every relay login an agent announces its protocol (`rootkeel.agent.PROTOCOL`) and its
