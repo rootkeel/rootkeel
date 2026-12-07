@@ -128,8 +128,9 @@ jobs:
               sys.exit("%s has platforms %s" % (sys.argv[1], sorted(platforms)))' "$ref"
             for platform in linux/amd64 linux/arm64; do
               docker pull -q --platform "$platform" "$ref" >/dev/null
-              [ "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$ref")" = "$platform" ]
-              [ "$(docker image inspect -f '{{.Config.User}}' "$ref")" = 65534:65534 ]
+              # A pulled tag can hold both platforms (the containerd image store), so inspect the one just pulled.
+              [ "$(docker image inspect --platform "$platform" -f '{{.Os}}/{{.Architecture}}' "$ref")" = "$platform" ]
+              [ "$(docker image inspect --platform "$platform" -f '{{.Config.User}}' "$ref")" = 65534:65534 ]
               if [ "$name" = broker ]; then
                 docker run --rm --platform "$platform" --entrypoint python3 "$ref" -c 'import rootkeel.broker, rootkeel.admin'
               else
