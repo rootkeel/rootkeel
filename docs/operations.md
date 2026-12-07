@@ -12,7 +12,7 @@ sudo scripts/compose.sh /etc/rootkeel/rootkeel.env logs --tail 100 broker relay 
 
 The front door logs only a timestamp and status per request: no paths, cookies or bodies. On a
 machine, `journalctl -u rootkeel-agent -u rootkeel-terminal` shows the agent and the terminal
-helper.
+helper; on a Mac, `/var/log/rootkeel/agent.log` and `/var/log/rootkeel/terminal.log`.
 
 ## Revoking access
 
@@ -45,6 +45,8 @@ To remove a machine for good, revoke it, then on the machine:
 sudo systemctl disable --now rootkeel-agent rootkeel-terminal
 sudo rm -rf /var/lib/rootkeel /etc/systemd/system/rootkeel-*.service
 ```
+
+On a Mac, follow [uninstalling a Mac](install.md#uninstall) instead.
 
 ## Rotating the owner credential
 
@@ -95,7 +97,7 @@ the old one).
    ```
 
 4. Update `rt` on your computers, and on each machine rerun `sudo agent/install.sh <user>
-   /var/lib/rootkeel/machine.json` from the new checkout. Restarting the agent revokes every Zellij
+   /var/lib/rootkeel/machine.json` (on a Mac `/var/db/rootkeel/machine.json`) from the new checkout. Restarting the agent revokes every Zellij
    token on that machine; open browser sessions sign in to Zellij again by themselves, and the
    sessions keep running.
 

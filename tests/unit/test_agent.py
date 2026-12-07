@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The agent's API: Zellij tokens per grant, session names, and the frpc target it dials."""
+"""The agent's API: Zellij tokens per grant, session names, the frpc target it dials, and its process protection."""
 import os
+import resource
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
-from rootkeel.agent import Agent
+from rootkeel.agent import Agent, protect_process
 
 
 class FakeZellij:
@@ -159,3 +160,36 @@ class TerminalSocketTests(unittest.TestCase):
             self.assertEqual(terminal_socket(), "\0rootkeel/terminal")
         with patch.dict(os.environ, {"RT_TERMINAL_SOCKET": "/run/x/terminal.sock"}):
             self.assertEqual(terminal_socket(), "/run/x/terminal.sock")
+
+
+class ProtectProcessTests(unittest.TestCase):
+    """Each platform's way to keep the agent's memory from debuggers and core dumps (test_process_isolation runs it for real)."""
+    def protect(self, platform, result=0):
+        libc = MagicMock()
+        libc.prctl.return_value = libc.ptrace.return_value = result
+        with patch("rootkeel.agent.sys.platform", platform), patch("rootkeel.agent.ctypes.CDLL", return_value=libc), \
+                patch("resource.setrlimit") as setrlimit:
+            protect_process()
+        setrlimit.assert_called_once_with(resource.RLIMIT_CORE, (0, 0))
+        return libc
+
+    def test_linux_makes_the_process_undumpable(self):
+        libc = self.protect("linux")
+        libc.prctl.assert_called_once_with(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE, 0
+        libc.ptrace.assert_not_called()
+
+    def test_macos_refuses_debuggers(self):
+        libc = self.protect("darwin")
+        libc.ptrace.assert_called_once_with(31, 0, None, 0)  # PT_DENY_ATTACH
+        libc.prctl.assert_not_called()
+
+    def test_a_failure_stops_the_agent(self):
+        for platform in ("linux", "darwin"):
+            with self.assertRaises(OSError, msg=platform):
+                self.protect(platform, result=-1)
+
+    def test_other_platforms_are_refused(self):
+        with patch("rootkeel.agent.sys.platform", "freebsd14"), patch("rootkeel.agent.ctypes.CDLL") as cdll:
+            with self.assertRaisesRegex(RuntimeError, "Linux or macOS"):
+                protect_process()
+            cdll.assert_not_called()

@@ -27,8 +27,8 @@ jobs:
           pyflakes rt rootkeel scripts/*.py tests/unit tests/e2e
       - name: Shell
         run: |
-          for script in agent/install.sh scripts/*.sh scripts/lib/*.sh tests/e2e/*.sh; do bash -n "$script"; done
-          shellcheck agent/install.sh scripts/*.sh scripts/lib/*.sh tests/e2e/*.sh
+          for script in agent/*.sh scripts/*.sh scripts/lib/*.sh tests/e2e/*.sh; do bash -n "$script"; done
+          shellcheck agent/*.sh scripts/*.sh scripts/lib/*.sh tests/e2e/*.sh
       - name: Licence headers
         run: reuse lint
       - name: Example environment and Compose file

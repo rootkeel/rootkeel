@@ -60,13 +60,14 @@ calls only. Neither port is published by the Compose stack.
 
 ## The agent
 
-`agent/install.sh` writes two systemd units. Their settings:
+`agent/install.sh` writes two systemd units, or on a Mac two launchd daemons in
+`/Library/LaunchDaemons` (`rootkeel-terminal.plist` and `rootkeel-agent.plist`). Their settings:
 
 | Variable | Unit | Meaning |
 |---|---|---|
-| `RT_MACHINE_FILE` | agent | The machine credential, `/var/lib/rootkeel/machine.json`. |
+| `RT_MACHINE_FILE` | agent | The machine credential, `/var/lib/rootkeel/machine.json` (on a Mac `/var/db/rootkeel/machine.json`). |
 | `RT_FRPC_CONFIG` | agent | Where the agent writes frpc's configuration. Default next to `RT_MACHINE_FILE`. |
-| `RT_TERMINAL_SOCKET` | both | The helper's Unix socket, `/var/lib/rootkeel-helper/terminal.sock`, or `@name` for an abstract socket. |
+| `RT_TERMINAL_SOCKET` | both | The helper's Unix socket, `/var/lib/rootkeel-helper/terminal.sock` (on a Mac `/var/db/rootkeel-helper/terminal.sock`), or `@name` for an abstract socket (Linux only). |
 | `RT_TERMINAL_PEER_UID` | terminal | Admit only this uid (the agent's) to the helper socket. Required for an abstract socket. |
 | `RT_SESSION` | both | The session started at boot. `main` unless the installer was run with `RT_SESSION`. |
 | `RT_ZELLIJ_CONFIG` | terminal | Zellij's configuration directory. Default `agent/zellij` of the installed copy. |

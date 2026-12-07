@@ -634,7 +634,7 @@ def main():
             json.dump(config, file)
         print(f"Machine credential for {config.get('name') or config.get('id')} in environment "
               f"{config.get('environment', '?')} saved; its agent dials {config['relay_host']}:{config.get('relay_port', 443)} "
-              "only. Transfer it privately to the Linux machine and run agent/install.sh there.")
+              "only. Transfer it privately to the machine and run agent/install.sh there.")
         return 0
     if args.action == "login":
         return login(args, base)

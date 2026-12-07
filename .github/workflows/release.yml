@@ -5,7 +5,8 @@
 #     each with SBOM and provenance attestations (scripts/build-images.sh --push);
 #   - rt as a standalone executable for macOS (x86-64, Apple silicon) and Linux (x86-64, ARM64);
 #   - the agent bundle for Linux machines (x86-64 and ARM64), checked with the installer on clean
-#     Debian 13 and Ubuntu 24.04 on both architectures;
+#     Debian 13 and Ubuntu 24.04 on both architectures, and the same bundle for Macs, checked with
+#     the installer and its launchd jobs on macOS runners (Intel and Apple silicon);
 #   - a GitHub release with notes, SHA256SUMS, and the images' SBOMs and provenance.
 # A pull request that changes the release machinery runs the same builds and checks as a dry run:
 # the images go to a registry inside the job, and nothing is published.
@@ -26,6 +27,9 @@ on:
       - requirements/release.txt
       - images/**
       - tests/e2e/install-check.sh
+      - tests/e2e/install-check-macos.sh
+      - agent/install-macos.sh
+      - rootkeel/launchd.py
 permissions: {}
 concurrency:
   group: release-${{ github.ref }}
@@ -215,8 +219,11 @@ jobs:
       - name: Bundle
         run: |
           mkdir dist
-          git archive --format=tar.gz --prefix="rootkeel-agent-$VERSION/" -o "dist/rootkeel-agent-$VERSION-linux.tar.gz" \
-            HEAD agent rootkeel rt notices LICENSE THIRD_PARTY_NOTICES.md
+          # One bundle for both: agent/install.sh runs agent/install-macos.sh on a Mac.
+          for os in linux macos; do
+            git archive --format=tar.gz --prefix="rootkeel-agent-$VERSION/" -o "dist/rootkeel-agent-$VERSION-$os.tar.gz" \
+              HEAD agent rootkeel rt notices LICENSE THIRD_PARTY_NOTICES.md requirements/agent.txt
+          done
       - name: Install on clean Debian 13 and Ubuntu 24.04, x86-64 and ARM64
         run: |
           docker run --privileged --rm "$BINFMT_IMAGE" --install arm64
@@ -250,8 +257,39 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  # The macOS bundle installed on a disposable macOS runner, its launchd jobs started and checked.
+  agent-macos:
+    needs: [version, agent]
+    strategy:
+      matrix:
+        runner: [macos-15-intel, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent
+          path: dist
+      - name: Install and start on macOS
+        run: |
+          mkdir check && tar -xzf "dist/rootkeel-agent-$VERSION-macos.tar.gz" -C check
+          # A machine credential as rt enroll writes it, for a server the check never contacts.
+          sudo mkdir -p /private/tmp/rootkeel-check-ca
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=check -keyout /dev/null -out ca.crt 2>/dev/null
+          sudo cp ca.crt /private/tmp/rootkeel-check-ca/ca.crt
+          printf '{"id": "m_%s", "credential": "%s", "relay_host": "term-relay.example.com", "domain": "m_check", "ca_file": "/private/tmp/rootkeel-check-ca/ca.crt"}\n' \
+            "$(openssl rand -hex 12)" "$(openssl rand -hex 32)" > machine.json
+          sudo bash tests/e2e/install-check-macos.sh "$PWD/check/rootkeel-agent-$VERSION" "$PWD/machine.json" "$(id -un)"
+
   assemble:
-    needs: [version, images, rt, agent]
+    needs: [version, images, rt, agent, agent-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

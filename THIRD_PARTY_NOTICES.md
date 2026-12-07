@@ -27,6 +27,15 @@ binaries built from this repository must carry these components' licence texts a
 | [frp](https://github.com/fatedier/frp) (frpc) | 0.71.0, release archive by SHA-256 (the agent test image builds it from source as above) | The agent's outbound tunnel | Apache-2.0, installed as `/usr/share/doc/rootkeel/frp-LICENSE` |
 | Python 3, python3-aiohttp, ca-certificates, curl | The distribution's maintained packages | The agent | Per-package `/usr/share/doc/*/copyright` |
 
+On a Mac, the installer puts everything in `/opt/rootkeel`, the licence texts in `/opt/rootkeel/doc`:
+
+| Component | Pin | Used for | Licence |
+| --- | --- | --- | --- |
+| [Zellij](https://github.com/zellij-org/zellij) | 0.45.1, macOS release tarball by SHA-256 | As above | MIT, as above, installed as `/opt/rootkeel/doc/zellij-LICENSE.md` |
+| [frp](https://github.com/fatedier/frp) (frpc) | 0.71.0, macOS release archive by SHA-256 | As above | Apache-2.0, installed as `/opt/rootkeel/doc/frp-LICENSE` |
+| [Python](https://www.python.org) 3.13.18, standalone build from [python-build-standalone](https://github.com/astral-sh/python-build-standalone) | Release 20261201, `install_only_stripped` tarball by SHA-256 | The agent's interpreter | PSF-2.0 with the notices of its bundled components, in `/opt/rootkeel/python/lib/python3.13/LICENSE.txt`; the build includes OpenSSL (Apache-2.0), SQLite (public domain), libffi, XZ and zlib under their own licences; python-build-standalone itself: MPL-2.0 (its build scripts only); pip, which it bundles: MIT |
+| [aiohttp](https://github.com/aio-libs/aiohttp) and its dependencies | Wheels pinned by version and SHA-256 in `requirements/agent.txt` | The agent's HTTP server and client | As for the broker above |
+
 The agent test image (`images/agent.Dockerfile`, never deployed) installs Debian 13 packages from a
 dated snapshot (ca-certificates, curl, procps, psmisc, less, python3) and the aiohttp wheels pinned
 in `requirements/agent.txt`, with pip's release wheel (MIT), which is not kept.
