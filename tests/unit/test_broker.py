@@ -815,6 +815,17 @@ console.log(JSON.stringify([run(Array(6).fill([true, false])), run([[false, fals
         many = await login(credential | {"capabilities": ",".join(f"op-{i}" for i in range(100))})
         self.assertEqual(len(many.split(",")), broker.MAX_CAPABILITIES)
 
+    async def test_an_agent_with_many_operations_keeps_its_core_ones(self):
+        # The core names sort after these extra ones, yet the cap applies only to the extra names.
+        extra = [f"c{i:03}" for i in range(80)]
+        response = await self.private.post("/_frp", json={"op": "Login", "content": {"metas": {
+            "machine": "m_test", "credential": "m" * 40, "protocol": "1",
+            "capabilities": ",".join(extra + ["token", "revoke", "sessions"])}}})
+        self.assertIn("run_id", (await response.json())["content"])
+        stored = self.broker.store.one("SELECT capabilities FROM relay_logins WHERE machine='m_test'")["capabilities"]
+        self.assertEqual(stored.split(","), extra[:broker.MAX_CAPABILITIES] + ["revoke", "sessions", "token"])
+        await self.grant()
+
     def test_every_agent_offers_what_the_broker_takes_as_core(self):
         from rootkeel import agent
         self.assertEqual(set(agent.CAPABILITIES), broker.CORE_CAPABILITIES)

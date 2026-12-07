@@ -12,7 +12,8 @@ and the release notes call out every such change.
 - **Add operations.** Override `routes()` to return the base class's operations plus your own,
   `{name: handler}`. Each is served as `POST /_agent/<name>` and announced to the broker as a
   capability at every relay login. A name is lowercase letters, digits and hyphens, at most 32,
-  starting with a letter.
+  starting with a letter. The broker records at most 64 names besides the core ones (`token`,
+  `revoke` and `sessions`); names beyond that are ignored.
 - **Add listeners.** Override `listeners()` to return aiohttp `AppRunner`s that are already set up
   and listening, for example on a Unix socket for local tools. They start once the agent has
   started, and are cleaned up before the tunnel when it stops.

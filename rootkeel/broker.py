@@ -107,11 +107,11 @@ def internal_url(value):
 
 def announced_capabilities(value):
     """A relay login's capabilities metadata as stored: its valid names, sorted and comma-separated; None when the
-    agent announced none."""
+    agent announced none. The core names are always kept; of the rest, the first MAX_CAPABILITIES in sorted order."""
     if not isinstance(value, str):
         return None
-    names = sorted({name.strip() for name in value.split(",") if CAPABILITY.fullmatch(name.strip())})
-    return ",".join(names[:MAX_CAPABILITIES])
+    names = {name.strip() for name in value.split(",") if CAPABILITY.fullmatch(name.strip())}
+    return ",".join(sorted(names & CORE_CAPABILITIES | set(sorted(names - CORE_CAPABILITIES)[:MAX_CAPABILITIES])))
 
 
 def machine_name(value):
