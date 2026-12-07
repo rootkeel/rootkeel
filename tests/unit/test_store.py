@@ -155,7 +155,8 @@ class StoreEncryptionTests(unittest.TestCase):
             return set() if len(calls) == 1 else real(store, table)
         with patch.object(Store, "columns", columns):
             self.store = Store(str(self.path), self.key)
-        self.assertEqual(calls, ["relay_logins", "relay_logins"])
+        # Each added column is checked; the first, whose ALTER failed, once more.
+        self.assertEqual(calls, ["relay_logins", "relay_logins", "grants", "audit"])
         self.assert_credentials(self.store)
 
     def test_grants_name_their_machine(self):

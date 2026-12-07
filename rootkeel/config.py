@@ -17,6 +17,8 @@ INTERNAL_SUFFIX = ".rt.internal"
 DEFAULT_PORT = 443
 # The owner's terminal pages have their own origin, apart from the API's: <TERMINAL_LABEL>.<RT_PUBLIC_HOST>.
 TERMINAL_LABEL = "owner"
+# The single owner's id in the store and audit (rootkeel.broker.Broker.owner_id).
+OWNER_ID = "owner"
 DEFAULT_HSTS = 31536000
 MAX_HSTS = 63072000
 ENVIRONMENT = re.compile(r"[a-z][a-z0-9-]{0,29}\Z")

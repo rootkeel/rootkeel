@@ -23,6 +23,8 @@ rt grants                      # open grants
 rt revoke GRANT                # end one
 rt machines                    # enrolled machines
 rt machine-revoke laptop       # disable a machine and end all its grants
+rt devices                     # computers signed in with rt login's code
+rt device revoke DEVICE        # sign one out and end the grants it issued
 ```
 
 On the server, without the owner credential, `rootkeel.admin` works on the database directly:
@@ -33,6 +35,9 @@ sudo scripts/compose.sh /etc/rootkeel/rootkeel.env exec broker python3 -m rootke
 sudo scripts/compose.sh /etc/rootkeel/rootkeel.env exec broker python3 -m rootkeel.admin revoke --grant g_...
 sudo scripts/compose.sh /etc/rootkeel/rootkeel.env exec broker python3 -m rootkeel.admin revoke --all
 sudo scripts/compose.sh /etc/rootkeel/rootkeel.env exec broker python3 -m rootkeel.admin machine-revoke --machine laptop
+sudo scripts/compose.sh /etc/rootkeel/rootkeel.env exec broker python3 -m rootkeel.admin devices
+sudo scripts/compose.sh /etc/rootkeel/rootkeel.env exec broker python3 -m rootkeel.admin device-revoke --device d_...
+sudo scripts/compose.sh /etc/rootkeel/rootkeel.env exec broker python3 -m rootkeel.admin device-approve BCDF-GHJK
 ```
 
 The running broker closes the connections of ended grants within a second. Ending access never
@@ -51,7 +56,9 @@ On a Mac, follow [uninstalling a Mac](install.md#uninstall) instead.
 ## Rotating the owner credential
 
 Rotate it when a computer that held it is lost, or when anyone else may have seen it. Existing
-grants are not affected; revoke them too if they may have leaked.
+grants are not affected; revoke them too if they may have leaked. Computers signed in with
+`rt login`'s code keep their own credentials: revoke those you no longer trust (`rt device revoke`,
+or `rootkeel.admin device-revoke --all` to sign every one out).
 
 ```sh
 state=/srv/rootkeel/prod                         # your RT_STATE_DIR
@@ -61,7 +68,7 @@ sudo mv "$state/owner.new" "$state/owner"
 sudo scripts/compose.sh /etc/rootkeel/rootkeel.env restart broker
 ```
 
-Then run `rt login` again on each of your computers.
+Then run `rt login --owner-credential` again on each computer that signed in with the owner credential.
 
 ## Backups
 

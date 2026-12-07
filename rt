@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Rootkeel command-line client (rt).
 
-rt login: save this server's owner credential on this computer, in ~/.config/rt/<host>/credential
+rt login: sign this computer in to a server. It shows a code to approve from a computer where rt is
+already signed in (rt device approve CODE) or on the server; or, with --owner-credential or a credential
+piped in, it takes the server's owner credential. Either credential goes in ~/.config/rt/<host>/credential
 (mode 0600), and the server URL in ~/.config/rt/url, so RT_URL and RT_CREDENTIAL_FILE are optional.
-rt logout deletes it again.
+rt logout signs this computer out again. rt devices lists the signed-in computers; rt device revoke ID
+signs one out.
 
 rt grant SESSION --qr: a QR code that a phone's camera opens as that terminal, signed in.
 
@@ -12,7 +15,10 @@ rt attach: native grants, version check and reconnect without token logs.
 Leave by detaching (Ctrl+Alt+g, then d); a dropped connection reconnects by itself,
 to the same session, for as long as the grant is not revoked.
 
-With several machines enrolled, name one with --machine (its id or name)."""
+With several machines enrolled, name one with --machine (its id or name).
+
+rt NAME ... for a NAME rt does not know runs rt-NAME from PATH with the remaining arguments, the way git
+runs git-NAME."""
 import argparse
 import contextlib
 import getpass
@@ -39,6 +45,10 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 VERSION = "0.45.1"
+ACTIONS = ("attach", "login", "logout", "machines", "enrollment", "enroll", "grant", "grants", "revoke", "machine-revoke",
+           "audit", "devices", "device")
+# The start of a device credential from rt login's device flow (rootkeel.devices.PREFIX).
+DEVICE_PREFIX = "rkd_"
 
 
 class CloseWatch:
@@ -534,7 +544,89 @@ def read_credential():
     return value.strip()
 
 
+def printable(value, limit=300):
+    """A server's text, printable characters only."""
+    return "".join(c if c.isprintable() else " " for c in str(value))[:limit]
+
+
 def login(args, base):
+    """Sign this computer in: with the device flow when the server offers it; with the owner credential when asked
+    to (--owner-credential), when one is piped in, or when the server offers only that."""
+    if args.owner_credential or not sys.stdin.isatty():
+        return credential_login(args, base)
+    try:
+        methods = json.loads(request(base, "/api/sign-in", "", ca=args.ca_cert)).get("methods")
+    except urllib.error.HTTPError as error:
+        if error.code not in (401, 404):
+            raise
+        error.close()
+        methods = ["owner-credential"]  # A server from before device sign-in.
+    methods = methods if isinstance(methods, list) else []
+    if "device" in methods:
+        return device_login(args, base)
+    if "owner-credential" in methods:
+        return credential_login(args, base)
+    print("rt login refused: this server offers no way to sign in that this rt knows; update rt.", file=sys.stderr)
+    return 1
+
+
+def device_login(args, base):
+    """rt login's device flow: show a code, wait until it is approved, then keep this computer's own credential."""
+    name = args.name or socket.gethostname() or "rt"
+    started = json.loads(request(base, "/api/device-code", "", {"name": name}, args.ca_cert))
+    code, uri = str(started.get("user_code", "")), started.get("verification_uri")
+    if not re.fullmatch(r"[A-Z]{4}-[A-Z]{4}", code) or not isinstance(started.get("device_code"), str):
+        print("rt login refused: the server's answer is not a sign-in code. Nothing was saved.", file=sys.stderr)
+        return 1
+    interval, expires = started.get("interval"), started.get("expires_in")
+    interval = interval if isinstance(interval, int) and 1 <= interval <= 60 else 5
+    minutes = expires // 60 if isinstance(expires, int) and expires > 0 else 10
+    print(f"To sign in this computer ({printable(name, 64)}) to {host_key(base)}, approve code {code} within "
+          f"{minutes} minutes:\n"
+          f"  on a computer where rt is signed in:  rt device approve {code}\n"
+          f"  or on the server:  python3 -m rootkeel.admin device-approve {code}"
+          + (f"\n  or open {printable(uri)} and enter the code" if isinstance(uri, str) else "")
+          + "\nWaiting for approval. Ctrl-C stops; rt login --owner-credential signs in with the owner credential "
+            "instead.", flush=True)
+    while True:
+        time.sleep(interval)
+        try:
+            result = json.loads(request(base, "/api/device-token", "", {"device_code": started["device_code"]}, args.ca_cert))
+            break
+        except urllib.error.HTTPError as error:
+            if error.code != 400:
+                raise
+            with error:
+                try:
+                    answer = json.loads(error.read())
+                except ValueError:
+                    answer = {}
+            if answer.get("error") == "authorization_pending":
+                continue
+            if answer.get("error") == "slow_down":
+                interval += 5
+                continue
+            print("rt login ended: " + printable(answer.get("error_description") or answer.get("error") or "refused") +
+                  " Nothing was saved.", file=sys.stderr)
+            return 1
+    credential = result.get("credential")
+    if not isinstance(credential, str) or not credential.startswith(DEVICE_PREFIX) or not credential.isprintable() \
+            or " " in credential:
+        print("rt login refused: the server's answer is not a device credential. Nothing was saved.", file=sys.stderr)
+        return 1
+    path = credential_path(base)
+    write_private(path, credential + "\n")
+    write_private(config_dir() / "url", base + "\n")
+    print(f"Signed in to {host_key(base)} as {printable(result.get('name') or name, 64)} "
+          f"(device {printable(result.get('device'), 40)}). Its credential is in {path}, readable only by you; "
+          "rt logout signs this computer out.")
+    if args.credential_file:
+        print("RT_CREDENTIAL_FILE (or --credential-file) is set, so rt keeps using that file; unset it to use this "
+              "login.", file=sys.stderr)
+    return 0
+
+
+def credential_login(args, base):
     """Check the owner credential against the server, then keep it for this server, readable only by this user."""
     credential = read_credential()
     if len(credential) < 32 or not credential.isprintable() or " " in credential:
@@ -560,19 +652,45 @@ def login(args, base):
 
 
 def logout(args, base):
-    """Delete rt's own saved credential for base (never a file you named). The credential itself stays valid."""
+    """Delete rt's own saved credential for base (never a file you named). A device credential is revoked on the
+    server first; the owner credential stays valid."""
     path = credential_path(base)
     if not path.is_file():
         print(f"rt is not signed in to {host_key(base)} on this computer; nothing to do.", file=sys.stderr)
         return 1
+    credential = path.read_text().strip()
+    device = None
+    if credential.startswith(DEVICE_PREFIX):
+        device = revoke_this_device(base, credential, args.ca_cert)
     path.unlink()
     with contextlib.suppress(OSError):
         path.parent.rmdir()
     if stored_url() == base:
         (config_dir() / "url").unlink(missing_ok=True)
-    print(f"Signed out of {host_key(base)}: this computer no longer keeps its owner credential. To make the credential "
-          "itself stop working, rotate it on the server (docs/operations.md).")
+    if device is None:
+        print(f"Signed out of {host_key(base)}: this computer no longer keeps its owner credential. To make the credential "
+              "itself stop working, rotate it on the server (docs/operations.md).")
+    elif device:
+        print(f"Signed out of {host_key(base)}: this computer's device credential is revoked and deleted.")
+    else:
+        print(f"Deleted this computer's device credential for {host_key(base)}, but the server could not revoke it. "
+              "From another computer, rt devices lists it and rt device revoke ID signs it out.", file=sys.stderr)
     return 0
+
+
+def revoke_this_device(base, credential, ca):
+    """Revoke this computer's own device on the server: True when it no longer works, False when that is unknown."""
+    try:
+        listed = json.loads(request(base, "/api/devices", credential, ca=ca)).get("devices", [])
+        current = next((d["id"] for d in listed if d.get("current")), None)
+        if current:
+            request(base, "/api/device-revoke", credential, {"id": current}, ca)
+        return True
+    except urllib.error.HTTPError as error:
+        error.close()
+        return error.code == 401  # Refused: revoked already.
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return False
 
 
 def when(stamp):
@@ -589,18 +707,32 @@ def table(rows):
         print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip())
 
 
+def external(argv):
+    """rt NAME ...: for a NAME rt does not know, run rt-NAME from PATH in rt's place, if there is one."""
+    if len(argv) > 1 and argv[1] not in ACTIONS and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", argv[1]):
+        program = shutil.which("rt-" + argv[1])
+        if program:
+            os.execv(program, [program, *argv[2:]])
+
+
 def main():
+    external(sys.argv)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["attach", "login", "logout", "machines", "enrollment", "enroll", "grant", "grants",
-                                           "revoke", "machine-revoke", "audit"])
-    parser.add_argument("target", nargs="?", help="session name, grant id, machine, or enrollment output filename")
+    parser.add_argument("action", choices=ACTIONS)
+    parser.add_argument("target", nargs="?", help="session name, grant id, machine, or enrollment output filename; "
+                                                  "device: approve, deny or revoke")
+    parser.add_argument("value", nargs="?", help="device approve, deny: the code rt login shows; device revoke: the device id")
     parser.add_argument("--url", default=os.environ.get("RT_URL"))
     parser.add_argument("--credential-file", default=os.environ.get("RT_CREDENTIAL_FILE"))
     parser.add_argument("--ca-cert", default=os.environ.get("RT_CA_CERT"))
     parser.add_argument("--zellij", default="zellij")
     parser.add_argument("--machine", default=os.environ.get("RT_MACHINE"),
                         help="attach, grant: the machine (id or name) when several are enrolled")
-    parser.add_argument("--name", help="enrollment: a name for the machine to enroll, used with --machine")
+    parser.add_argument("--name", help="enrollment: a name for the machine to enroll, used with --machine; "
+                                       "login: a name for this computer (default: its hostname)")
+    parser.add_argument("--owner-credential", action="store_true",
+                        help="login: take the owner credential instead of approving this computer from another one")
+    parser.add_argument("--yes", action="store_true", help="device approve: approve without asking")
     parser.add_argument("--create", action="store_true",
                         help="attach, grant: start a new session with this name if the machine has none")
     parser.add_argument("--qr", action="store_true",
@@ -608,6 +740,8 @@ def main():
     args = parser.parse_args()
     if args.qr and args.action != "grant":
         parser.error("--qr goes with grant only")
+    if args.value is not None and args.action != "device":
+        parser.error("unrecognized arguments: " + args.value)
     args.url = args.url or stored_url()
     if not args.url:
         parser.error("Set RT_URL, supply --url or run rt login --url URL")
@@ -669,6 +803,28 @@ def show_qr(grant, session, base, api):
     return 0
 
 
+def device_command(args, parser, api):
+    """rt device approve|deny CODE, rt device revoke DEVICE."""
+    if args.target not in ("approve", "deny", "revoke") or not args.value:
+        parser.error("device needs approve CODE, deny CODE or revoke DEVICE")
+    if args.target == "revoke":
+        json.loads(api("/api/device-revoke", {"id": args.value}))
+        print(f"Signed out device {args.value}: its credential no longer works, and the session grants it issued ended.")
+        return 0
+    found = json.loads(api("/api/device-lookup", {"code": args.value}))
+    print(f"Sign-in of {printable(found.get('name'), 64)}, asked {when(found.get('requested'))}.")
+    if args.target == "approve" and not args.yes:
+        if not sys.stdin.isatty():
+            parser.error("device approve asks first; add --yes to approve without asking")
+        if input("Approve it, so that computer can use this server as you? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Not approved; the code works until it expires.")
+            return 1
+    api("/api/device-" + args.target, {"code": args.value})
+    print("Approved: rt login there finishes within a few seconds." if args.target == "approve" else
+          "Denied: rt login there stops.")
+    return 0
+
+
 def version_path(machine):
     return "/api/version?" + urlencode({"machine": machine}) if machine else "/api/version"
 
@@ -702,6 +858,17 @@ def command(args, parser, base, api):
               f"Next: rt enroll machine.json --url {base}, enter this code, then copy machine.json to the machine "
               "to share and run sudo agent/install.sh <user> machine.json there.")
         return 0
+    if args.action == "devices":
+        listed = json.loads(api("/api/devices"))["devices"]
+        rows = [("DEVICE", "NAME", "SIGNED IN", "LAST USED")]
+        rows += [(d["id"] + (" *" if d.get("current") else ""), printable(d.get("name"), 64), when(d.get("created")),
+                  when(d.get("last_used"))) for d in listed]
+        table(rows)
+        print("* this computer. Sign one out with: rt device revoke DEVICE" if listed else
+              "No computer is signed in with rt login's device flow.")
+        return 0
+    if args.action == "device":
+        return device_command(args, parser, api)
     if args.action == "machine-revoke":
         machine = args.target or args.machine
         result = json.loads(api("/api/machine-revoke", {"machine": machine} if machine else {}))

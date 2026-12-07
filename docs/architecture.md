@@ -17,9 +17,14 @@ the network.
 
 ## Identities and credentials
 
-- **The owner credential** (`<state>/owner`): 256 random bits from `prepare.sh`. It is the only
-  credential for the owner API (`/api/*` on `RT_PUBLIC_HOST`). `rt login` stores it on your
-  computer.
+- **The owner credential** (`<state>/owner`): 256 random bits from `prepare.sh`, for the owner API
+  (`/api/*` on `RT_PUBLIC_HOST`). `rt login --owner-credential` stores it on your computer.
+- **Device credentials**: `rt login` on another computer asks the broker for a device code and a
+  short user code, after the OAuth device authorization grant (RFC 8628). Once the user code is
+  approved from a computer already signed in (`rt device approve`) or by the operator
+  (`rootkeel.admin device-approve`), rt's next poll receives a random credential for that computer,
+  once. It acts as the owner until the device is revoked; revoking it also ends the grants it issued.
+  The broker keeps only SHA-256 hashes of the codes and the credential.
 - **Machine credentials**: issued once per machine at enrollment, in exchange for a one-use code
   the owner requested. The agent presents its credential at every relay login; the broker stores
   it encrypted.

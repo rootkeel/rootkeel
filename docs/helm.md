@@ -289,7 +289,8 @@ kubectl -n rootkeel exec deploy/rootkeel-broker -c broker -- python3 -m rootkeel
   kubectl -n rootkeel rollout restart deploy/rootkeel-broker
   ```
 
-  Then run `rt login` again on each of your computers.
+  Then run `rt login --owner-credential` again on each computer that signed in with the owner
+  credential. Computers signed in with `rt login`'s code keep their own credentials.
 - **Backups.** Back up `db/` and `db-key` from the state volume together, but store them apart, as
   described in [operations.md](operations.md#backups): with your storage's volume snapshots, or
   with SQLite's online backup in the running broker:

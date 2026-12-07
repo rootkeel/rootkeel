@@ -10,6 +10,10 @@ Rootkeel protects, how, and where its protection ends. To report a vulnerability
 - **One owner.** The owner credential can enroll and revoke machines, issue and revoke grants and
   read the audit log. Anyone holding it controls every enrolled machine's shared account. Keep it
   only in `<state>/owner` on the server and in `rt login`'s 0600 file on your own computers.
+- **Signed-in computers act as the owner.** A computer signed in with `rt login`'s code holds a
+  device credential that can do what the owner credential can, until it is revoked. Approving a code
+  hands that to whoever started the sign-in, so approve only a code you started yourself;
+  `rt device approve` shows the computer's name and when it asked first.
 - **The server operator sees everything.** TLS ends at the front door, so the server sees terminal
   traffic in plaintext. Rootkeel is not end-to-end encrypted. Run the server yourself, on a host
   you trust.
@@ -24,6 +28,8 @@ Rootkeel protects, how, and where its protection ends. To report a vulnerability
 | Credential | Lifetime | Stored |
 |---|---|---|
 | Owner credential | Until you rotate it ([operations.md](operations.md)) | `<state>/owner`; `~/.config/rt/<host>/credential` (0600) |
+| Device sign-in code | Ten minutes; approved once, received once | Server: SHA-256 only |
+| Device credential | Until the device is revoked | `~/.config/rt/<host>/credential` (0600); server: SHA-256 only |
 | Enrollment code | Five minutes, one use | Server: SHA-256 only |
 | Machine credential | Until the machine is revoked | Machine: `/var/lib/rootkeel/machine.json` (0600, `rt-agent`), on a Mac `/var/db/rootkeel/machine.json` (0600, `_rtagent`); server: AES-GCM sealed |
 | Grant session credential | Until the grant is revoked, or an operator time limit | Server: SHA-256 only |
@@ -55,14 +61,16 @@ directory so no remote-session credentials are saved.
 - Cookies are `Secure`, `HttpOnly`, `SameSite=Strict`, host-only and scoped to one grant's path.
 - A grant opens only its own session: requests for any other session, or for Zellij's unnamed
   default session, are refused, and the session list is filtered to the granted session.
-- Grant sign-ins, enrollment codes and enrollments share one rate limit of 120 a minute per client
-  address (an IPv6 client counts as its /64), so one client's flood does not lock out another. The
-  client address comes from the front door's `X-Forwarded-For` only on requests from the front door.
+- Grant sign-ins, enrollment codes, enrollments and `rt login`'s device flow share one rate limit of
+  120 a minute per client address (an IPv6 client counts as its /64), so one client's flood does not
+  lock out another. One client address may have at most five device sign-ins waiting for approval.
+  The client address comes from `X-Forwarded-For` only on requests from the front door, or from a
+  proxy in `RT_TRUSTED_PROXIES`.
 - Responses carry HSTS, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: no-referrer` and `Cache-Control: no-store`; the broker's own pages carry a strict
   Content Security Policy.
-- Revoking a grant or a machine closes its open connections within half a second, including a
-  revoke made by `python3 -m rootkeel.admin` in another process.
+- Revoking a grant, a machine or a signed-in device closes the connections of the grants it ends
+  within half a second, including a revoke made by `python3 -m rootkeel.admin` in another process.
 
 The terminal page is Zellij's own, unchanged except for four scripts the broker adds: a guard that
 reloads the page when it fails to load during a network change, one that takes an `rt grant --qr`

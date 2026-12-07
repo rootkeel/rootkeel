@@ -71,7 +71,7 @@ class Store:
           machine TEXT NOT NULL REFERENCES machines(id), session TEXT NOT NULL,
           issued REAL NOT NULL, expires REAL NOT NULL, idle INTEGER NOT NULL,
           last_input REAL NOT NULL, revoked TEXT, backend_name TEXT NOT NULL,
-          backend_token TEXT NOT NULL, cleaned INTEGER NOT NULL DEFAULT 0);
+          backend_token TEXT NOT NULL, cleaned INTEGER NOT NULL DEFAULT 0, device TEXT);
         CREATE TABLE IF NOT EXISTS cookies (
           hash TEXT PRIMARY KEY, grant_id TEXT NOT NULL REFERENCES grants(id),
           kind TEXT NOT NULL, backend_cookie TEXT NOT NULL, renewed REAL NOT NULL,
@@ -79,7 +79,14 @@ class Store:
         CREATE TABLE IF NOT EXISTS audit (
           seq INTEGER PRIMARY KEY, at REAL NOT NULL, actor TEXT NOT NULL,
           event TEXT NOT NULL, machine TEXT, session TEXT, grant_id TEXT, outcome TEXT NOT NULL,
-          owner TEXT NOT NULL DEFAULT '');
+          owner TEXT NOT NULL DEFAULT '', device TEXT);
+        CREATE TABLE IF NOT EXISTS device_requests (
+          hash TEXT PRIMARY KEY, user_hash TEXT UNIQUE NOT NULL, name TEXT NOT NULL, client TEXT,
+          requested REAL NOT NULL, expires REAL NOT NULL, polled REAL, owner TEXT,
+          approved REAL, denied REAL, used REAL, device TEXT);
+        CREATE TABLE IF NOT EXISTS devices (
+          id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, owner TEXT NOT NULL, name TEXT NOT NULL,
+          created REAL NOT NULL, last_used REAL, revoked REAL);
         CREATE TABLE IF NOT EXISTS extension_versions (
           name TEXT PRIMARY KEY, version INTEGER NOT NULL);
         """)
@@ -120,7 +127,7 @@ class Store:
     SCHEMA_VERSION = 1
     # Columns added to a schema version's tables since its first release. Brokers that predate one ignore it, so
     # it needs no new version; an existing database gains it when it is opened.
-    ADDED_COLUMNS = (("relay_logins", "capabilities", "TEXT"),)
+    ADDED_COLUMNS = (("relay_logins", "capabilities", "TEXT"), ("grants", "device", "TEXT"), ("audit", "device", "TEXT"))
 
     def migrate(self):
         """Stamp a new database with the schema version; check that an existing one opens with this key. Only then
@@ -197,12 +204,14 @@ class Store:
         self.db.commit()
         return result
 
-    def audit(self, event, *, actor="owner", machine=None, session=None, grant_id=None, outcome="ok", owner=None):
+    def audit(self, event, *, actor="owner", machine=None, session=None, grant_id=None, outcome="ok", owner=None,
+              device=None):
         if owner is None and machine:
             row = self.one("SELECT owner FROM machines WHERE id=?", (machine,))
             owner = row["owner"] if row else None
-        self.execute("INSERT INTO audit(at,actor,event,machine,session,grant_id,outcome,owner) VALUES(?,?,?,?,?,?,?,?)",
-                     (time.time(), actor, event, machine, session, grant_id, outcome, owner or ""))
+        self.execute("INSERT INTO audit(at,actor,event,machine,session,grant_id,outcome,owner,device) "
+                     "VALUES(?,?,?,?,?,?,?,?,?)", (time.time(), actor, event, machine, session, grant_id, outcome,
+                                                   owner or "", device))
 
     def grant(self, grant_id):
         return self.one("SELECT g.*,m.secret,m.enabled,m.owner,m.name AS machine_name "

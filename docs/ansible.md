@@ -209,7 +209,7 @@ prints `usage: rt [-h] [--url URL] ...`. To keep `rt` on your path in new window
 
 ```sh
 # on your computer
-rt login --url https://$RK_HOST
+rt login --owner-credential --url https://$RK_HOST
 ```
 
 At the prompt, paste the owner credential from step 1.4 and press Enter. Nothing shows while you
