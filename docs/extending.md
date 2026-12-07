@@ -142,14 +142,14 @@ returns `rootkeel.store.Extension(name, migrations, fields=())` values:
 - `name` is lowercase letters, digits and underscores, starting with a letter, and different for
   each extension. Prefix your tables with it.
 - `migrations` is a list, in order. Each migration is one SQL statement, or a list of statements
-  applied together. When the broker opens its database it applies the ones not yet applied, each in
-  a transaction of its own, and records how many were (the extension's version). A failed migration
-  leaves the database as it was before it. Only ever append to the list. A database whose version is
+  applied together. When the broker opens its database it applies the ones not yet applied, in order
+  and all in one transaction, and records how many were (the extension's version). If one of them
+  fails, none of them is kept and the version stays as it was. Only ever append to the list. A database whose version is
   higher than the list is long is refused, so an older broker never opens tables it does not know.
 - `fields` lists the values the extension seals, as `(table, column, key column)`. Seal a value
   with `self.store.seal(value, "table.column", key)` and open it with `self.store.unseal(...)`.
   Opening the database checks that each sealed value opens with the key, as it does for the
-  broker's own.
+  broker's own. A sealed column may hold NULL, which is not checked.
 
 The broker's own tables, and the `extension_versions` table that records each extension's version,
 are not part of this interface.

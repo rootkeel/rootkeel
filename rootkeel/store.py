@@ -18,10 +18,11 @@ def digest(secret):
 
 
 # Tables an extension keeps in the broker's database (Broker.store_extensions). name: lowercase letters, digits and
-# underscores. migrations: each one SQL statement or a list of them, applied once and in order, in one transaction
-# each; the extension's version is how many have been applied. fields: (table, column, key column) of each value it
-# seals with Store.seal(value, "table.column", key); opening the database checks them with the key, as it checks the
-# broker's own.
+# underscores. migrations: each one SQL statement or a list of them, applied once and in order; the pending ones are
+# applied together in one transaction, so a failure keeps none of them. The extension's version is how many have been
+# applied. fields: (table, column, key column) of each value it seals with Store.seal(value, "table.column", key);
+# opening the database checks them with the key, as it checks the broker's own. A sealed column may hold NULL, which
+# is not checked.
 Extension = namedtuple("Extension", "name migrations fields", defaults=((),))
 EXTENSION_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 
@@ -148,8 +149,8 @@ class Store:
         return {row["name"] for row in self.db.execute(f"PRAGMA table_info({table})")}
 
     def extend(self, extension):
-        """Bring an extension's tables to its latest version, one migration at a time and one process at a time; then
-        check that its sealed values open with this key."""
+        """Bring an extension's tables to its latest version, applying its pending migrations in order in one
+        transaction and one process at a time; then check that its non-NULL sealed values open with this key."""
         name, migrations = extension.name, list(extension.migrations)
         if not isinstance(name, str) or not EXTENSION_NAME.fullmatch(name):
             raise ValueError(f"Invalid store extension name {name!r}")
@@ -170,7 +171,8 @@ class Store:
             self.db.rollback()
             raise
         for table, column, pk in extension.fields:
-            for identity, value in self.db.execute(f"SELECT {pk},{column} FROM {table}").fetchall():
+            rows = self.db.execute(f"SELECT {pk},{column} FROM {table} WHERE {column} IS NOT NULL").fetchall()
+            for identity, value in rows:
                 self.unseal(value, table + "." + column, identity)
 
     def decode_row(self, row):

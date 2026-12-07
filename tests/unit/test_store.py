@@ -249,6 +249,16 @@ class StoreExtensionTests(unittest.TestCase):
         store = self.open()
         self.assertEqual((self.version(store), store.columns("notes")), (1, {"id", "body"}))
 
+    def test_a_sealed_column_may_hold_null(self):
+        optional = Extension("notes", ["CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT)"], [("notes", "body", "id")])
+        store = self.open(optional)
+        store.execute("INSERT INTO notes(id,body) VALUES('n1',NULL)")
+        store.execute("INSERT INTO notes(id,body) VALUES('n2',?)", (store.seal("private note", "notes.body", "n2"),))
+        store.db.close()
+        store = self.open(optional)
+        self.assertEqual(store.unseal(store.one("SELECT body FROM notes WHERE id='n2'")["body"], "notes.body", "n2"),
+                         "private note")
+
     def test_extension_names_are_plain_and_distinct(self):
         for name in ("Notes", "1notes", "my-notes", "", None):
             with self.assertRaises(ValueError, msg=name):
