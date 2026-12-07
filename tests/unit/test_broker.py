@@ -29,7 +29,9 @@ from rootkeel.store import digest
 OLD_IDLE, OLD_CAP = 900, 28800
 
 
-class BrokerTests(unittest.IsolatedAsyncioTestCase):
+class BrokerFixture(unittest.IsolatedAsyncioTestCase):
+    """A broker (BROKER) on real sockets in front of a fake agent; the tests are in its subclasses."""
+    BROKER = Broker
     # Lab fixture names; NonDefaultDomainBrokerTests reruns every test on another environment.
     ENV = {"RT_ENVIRONMENT": "lab", "RT_PUBLIC_HOST": "term.test", "RT_RELAY_HOST": "relay.test"}
     ORIGIN = "https://term.test"
@@ -127,10 +129,10 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         upstream.router.add_route("*", "/{path:.*}", fake)
         self.upstream = TestServer(upstream)
         await self.upstream.start_server()
-        env = {"RT_DB": self.temp.name + "/data/db", "RT_OWNER_FILE": str(owner_path), "RT_DB_KEY_FILE": str(self.key_path),
-               "RT_RELAY_VHOST_URL": str(self.upstream.make_url("/")).rstrip("/"), **self.ENV}
-        with patch.dict(os.environ, env):
-            self.broker = Broker()
+        self.env = {"RT_DB": self.temp.name + "/data/db", "RT_OWNER_FILE": str(owner_path), "RT_DB_KEY_FILE": str(self.key_path),
+                    "RT_RELAY_VHOST_URL": str(self.upstream.make_url("/")).rstrip("/"), **self.ENV}
+        with patch.dict(os.environ, self.env):
+            self.broker = self.BROKER()
         self.add_machine("m_test", "m" * 40)
         self.client = TestClient(TestServer(broker.application(self.broker)))
         await self.client.start_server()
@@ -143,7 +145,7 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
             if headers.pop("X-Test-Public-Host", None):
                 kwargs = dict(kwargs, headers=headers)
             elif match and headers.get("Host") in (self.HOST, self.PORT_HOST):
-                origin = self.broker.terminal_origin
+                origin = self.broker.owner_origin(self.broker.owner_id)
                 host = urlsplit(origin).netloc
                 headers["Host"] = host + (":443" if headers["Host"] != self.HOST and ":" not in host else "")
                 if headers.get("Origin") == self.ORIGIN:
@@ -230,6 +232,8 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(admin.main(list(argv)), 0)
         return out.getvalue()
 
+
+class BrokerTests(BrokerFixture):
     async def test_grant_cookie_selected_among_root_and_other_grant_cookies(self):
         old, new = await self.grant(), await self.grant()
         legacy = await self.login(old)

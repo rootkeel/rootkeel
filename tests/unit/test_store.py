@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from rootkeel.store import Store, digest
+from rootkeel.store import Extension, Store, digest
 
 
 class StoreEncryptionTests(unittest.TestCase):
@@ -184,3 +184,95 @@ class StoreEncryptionTests(unittest.TestCase):
         self.key.write_text("not hex")
         with self.assertRaisesRegex(ValueError, "32-byte"):
             Store(str(self.path), self.key)
+
+
+class StoreExtensionTests(unittest.TestCase):
+    """Tables an extension keeps in the broker's database, with their own versioned migrations."""
+    NOTES = ["CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT NOT NULL)",
+             ["ALTER TABLE notes ADD COLUMN at REAL", "CREATE INDEX notes_at ON notes(at)"]]
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        (root / "data").mkdir()
+        self.path = root / "data" / "broker.sqlite"
+        self.key = root / "key"
+        self.key.write_text(os.urandom(32).hex())
+
+    def open(self, *extensions, key=None):
+        store = Store(str(self.path), key or self.key, extensions=extensions)
+        self.addCleanup(store.db.close)
+        return store
+
+    def notes(self, count=2):
+        return Extension("notes", self.NOTES[:count], [("notes", "body", "id")])
+
+    def version(self, store):
+        row = store.one("SELECT version FROM extension_versions WHERE name='notes'")
+        return row["version"] if row else 0
+
+    def test_migrations_apply_once_each_and_in_order(self):
+        store = self.open(self.notes(1))
+        self.assertEqual(self.version(store), 1)
+        store.execute("INSERT INTO notes(id,body) VALUES('n1',?)", (store.seal("private note", "notes.body", "n1"),))
+        store.db.close()
+        # A later release adds a migration: only that one runs.
+        store = self.open(self.notes(2))
+        self.assertEqual(self.version(store), 2)
+        self.assertEqual(store.columns("notes"), {"id", "body", "at"})
+        self.assertIsNotNone(store.one("SELECT name FROM sqlite_master WHERE type='index' AND name='notes_at'"))
+        self.assertEqual(store.unseal(store.one("SELECT body FROM notes")["body"], "notes.body", "n1"), "private note")
+        store.db.close()
+        # Opening it again runs none (the first would fail: its table exists).
+        self.assertEqual(self.version(self.open(self.notes(2))), 2)
+
+    def test_a_newer_database_or_another_key_is_refused(self):
+        store = self.open(self.notes(2))
+        store.execute("INSERT INTO notes(id,body) VALUES('n1',?)", (store.seal("private note", "notes.body", "n1"),))
+        store.db.close()
+        with self.assertRaisesRegex(ValueError, r"notes tables are newer \(version 2\) than this broker knows \(1\)"):
+            self.open(self.notes(1))
+        # The extension's sealed values are checked with the key, as the broker's own are.
+        other = Path(self.temp.name) / "other-key"
+        other.write_text(os.urandom(32).hex())
+        with self.assertRaisesRegex(ValueError, "authentication failed"):
+            self.open(self.notes(2), key=other)
+        # Without the extension, the broker's own tables still open.
+        self.open()
+
+    def test_a_failing_migration_changes_nothing(self):
+        self.open(self.notes(1)).db.close()
+        broken = Extension("notes", [self.NOTES[0], ["ALTER TABLE notes ADD COLUMN at REAL", "CREATE TABLE notes (x)"]])
+        with self.assertRaises(sqlite3.OperationalError):
+            self.open(broken)
+        store = self.open()
+        self.assertEqual((self.version(store), store.columns("notes")), (1, {"id", "body"}))
+
+    def test_a_sealed_column_may_hold_null(self):
+        optional = Extension("notes", ["CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT)"], [("notes", "body", "id")])
+        store = self.open(optional)
+        store.execute("INSERT INTO notes(id,body) VALUES('n1',NULL)")
+        store.execute("INSERT INTO notes(id,body) VALUES('n2',?)", (store.seal("private note", "notes.body", "n2"),))
+        store.db.close()
+        store = self.open(optional)
+        self.assertEqual(store.unseal(store.one("SELECT body FROM notes WHERE id='n2'")["body"], "notes.body", "n2"),
+                         "private note")
+
+    def test_extension_names_are_plain_and_distinct(self):
+        for name in ("Notes", "1notes", "my-notes", "", None):
+            with self.assertRaises(ValueError, msg=name):
+                self.open(Extension(name, []))
+        with self.assertRaisesRegex(ValueError, "its own name"):
+            self.open(Extension("notes", []), Extension("notes", []))
+
+    def test_a_migration_is_one_statement_or_a_list(self):
+        trigger = "CREATE TRIGGER t_mark AFTER INSERT ON t BEGIN UPDATE t SET a = a || ';'; END"
+        store = self.open(Extension("marks", [["CREATE TABLE t (a TEXT DEFAULT 'x;y')", trigger]]))
+        store.execute("INSERT INTO t DEFAULT VALUES")
+        self.assertEqual(store.one("SELECT a FROM t")["a"], "x;y;")
+        store.db.close()
+        # Several statements in one string are refused, and nothing of them is kept.
+        with self.assertRaises(sqlite3.ProgrammingError):
+            self.open(Extension("more", ["CREATE TABLE u (a); CREATE TABLE v (a)"]))
+        self.assertNotIn("u", {row["name"] for row in self.open().all("SELECT name FROM sqlite_master")})

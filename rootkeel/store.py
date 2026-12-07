@@ -3,8 +3,10 @@
 import base64
 import hashlib
 import os
+import re
 import sqlite3
 import time
+from collections import namedtuple
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
@@ -15,13 +17,23 @@ def digest(secret):
     return hashlib.sha256(secret.encode()).hexdigest()
 
 
+# Tables an extension keeps in the broker's database (Broker.store_extensions). name: lowercase letters, digits and
+# underscores. migrations: each one SQL statement or a list of them, applied once and in order; the pending ones are
+# applied together in one transaction, so a failure keeps none of them. The extension's version is how many have been
+# applied. fields: (table, column, key column) of each value it seals with Store.seal(value, "table.column", key);
+# opening the database checks them with the key, as it checks the broker's own. A sealed column may hold NULL, which
+# is not checked.
+Extension = namedtuple("Extension", "name migrations fields", defaults=((),))
+EXTENSION_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
+
+
 class Store:
     # Each value has its own data key, wrapped by a key kept outside SQLite.
     PREFIX = "rtenc1:"
     FIELDS = (("machines", "secret", "id"), ("grants", "backend_token", "id"),
               ("cookies", "backend_cookie", "hash"))
 
-    def __init__(self, path, key_file=None, limits=None):
+    def __init__(self, path, key_file=None, limits=None, extensions=()):
         # Operator time limits (config.grant_limits); none by default. They apply to
         # every grant as currently configured, including grants issued before a change.
         self.limits = {"idle": 0, "lifetime": 0, **(limits or {})}
@@ -68,10 +80,17 @@ class Store:
           seq INTEGER PRIMARY KEY, at REAL NOT NULL, actor TEXT NOT NULL,
           event TEXT NOT NULL, machine TEXT, session TEXT, grant_id TEXT, outcome TEXT NOT NULL,
           owner TEXT NOT NULL DEFAULT '');
+        CREATE TABLE IF NOT EXISTS extension_versions (
+          name TEXT PRIMARY KEY, version INTEGER NOT NULL);
         """)
         self.db.commit()
+        extensions = list(extensions)
         try:
             self.migrate()
+            if len({extension.name for extension in extensions}) != len(extensions):
+                raise ValueError("Each store extension needs its own name")
+            for extension in extensions:
+                self.extend(extension)
         except Exception:
             self.db.close()
             raise
@@ -128,6 +147,33 @@ class Store:
 
     def columns(self, table):
         return {row["name"] for row in self.db.execute(f"PRAGMA table_info({table})")}
+
+    def extend(self, extension):
+        """Bring an extension's tables to its latest version, applying its pending migrations in order in one
+        transaction and one process at a time; then check that its non-NULL sealed values open with this key."""
+        name, migrations = extension.name, list(extension.migrations)
+        if not isinstance(name, str) or not EXTENSION_NAME.fullmatch(name):
+            raise ValueError(f"Invalid store extension name {name!r}")
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            row = self.db.execute("SELECT version FROM extension_versions WHERE name=?", (name,)).fetchone()
+            version = row["version"] if row else 0
+            if version > len(migrations):
+                raise ValueError(f"The broker database's {name} tables are newer (version {version}) than this broker "
+                                 f"knows ({len(migrations)})")
+            for number, migration in enumerate(migrations[version:], start=version + 1):
+                for statement in [migration] if isinstance(migration, str) else migration:
+                    self.db.execute(statement)
+                self.db.execute("INSERT INTO extension_versions(name,version) VALUES(?,?) "
+                                "ON CONFLICT(name) DO UPDATE SET version=excluded.version", (name, number))
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
+        for table, column, pk in extension.fields:
+            rows = self.db.execute(f"SELECT {pk},{column} FROM {table} WHERE {column} IS NOT NULL").fetchall()
+            for identity, value in rows:
+                self.unseal(value, table + "." + column, identity)
 
     def decode_row(self, row):
         if row is None:
