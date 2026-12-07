@@ -41,7 +41,7 @@ def check(condition, message):
 
 
 def online(url, ca, names):
-    """Each named machine has an agent protocol, recorded at its first relay login."""
+    """Each named machine has an agent protocol and the core capabilities, recorded at its first relay login."""
     credential = (Path.home() / ".config/rt" / urlsplit(url).hostname / "credential").read_text().strip()
     context = ssl.create_default_context(cafile=ca)
     deadline, machines = time.monotonic() + 120, []
@@ -49,9 +49,11 @@ def online(url, ca, names):
         request = urllib.request.Request(url + "/api/state", headers={"Authorization": "Bearer " + credential})
         with urllib.request.urlopen(request, context=context, timeout=8) as response:
             machines = json.load(response)["machines"]
-        ready = {m["name"] for m in machines if m["enabled"] and m.get("protocol")}
+        ready = {m["name"] for m in machines if m["enabled"] and m.get("protocol")
+                 and {"token", "revoke", "sessions"} <= set(m.get("capabilities") or ())}
         if set(names) <= ready:
-            check(True, "machines %s are enrolled and their agents logged in to the relay" % ", ".join(names))
+            check(True, "machines %s are enrolled and their agents logged in to the relay, announcing their capabilities"
+                  % ", ".join(names))
             return
         time.sleep(1)
     fail("machines did not come online: %s" % json.dumps(machines))

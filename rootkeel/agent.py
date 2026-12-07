@@ -37,10 +37,14 @@ def terminal_socket():
     return peer.address(os.environ.get("RT_TERMINAL_SOCKET", "/run/rootkeel-helper/terminal.sock"))
 
 
-# The agent API the broker calls, by protocol: 1 mints and revokes Zellij tokens and lists sessions.
-# Announced at every relay login (frp metadata), so the broker knows what it may ask of an agent that has not
-# been updated yet. Raise it when the broker gains a call it must not make to older agents.
+# The agent API's generation, announced at every relay login (frp metadata): a broker refuses an agent older than
+# the oldest it serves. Which operations an agent offers it announces beside it, as its capabilities, so a new
+# operation needs no new protocol. Raise it only when a broker must stop serving older agents altogether.
 PROTOCOL = 1
+# The operations every agent offers (Agent.routes): mint and revoke a Zellij token, list the sessions.
+CAPABILITIES = ("revoke", "sessions", "token")
+# A capability's name, which is also its operation's path: POST /_agent/<name>.
+CAPABILITY = re.compile(r"[a-z][a-z0-9-]{0,31}\Z")
 SESSION_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 
 
@@ -59,8 +63,11 @@ async def command(*args):
         raise web.HTTPServiceUnavailable(text="Terminal helper unavailable") from None
 
 
-def frpc_config(cfg):
-    """frpc settings for the one environment this machine enrolled with; refuses an incomplete target."""
+def frpc_config(cfg, capabilities=CAPABILITIES):
+    """frpc settings for the one environment this machine enrolled with; refuses an incomplete target. The relay
+    login announces the agent's capabilities (Agent.capabilities) to the broker."""
+    if any(not isinstance(name, str) or not CAPABILITY.fullmatch(name) for name in capabilities):
+        raise ValueError("An agent capability is lowercase letters, digits and hyphens (at most 32), starting with a letter")
     relay_host = config.hostname(cfg.get("relay_host"), "machine.json relay_host", "relay.term.example.com")
     relay_port = config.port(cfg.get("relay_port"), "machine.json relay_port")
     # All values are JSON quoted, which is also valid TOML basic string syntax.
@@ -71,6 +78,7 @@ def frpc_config(cfg):
              f"metadatas.machine = {json.dumps(cfg['id'])}",
              f"metadatas.credential = {json.dumps(cfg['credential'])}",
              f"metadatas.protocol = {json.dumps(str(PROTOCOL))}",
+             f"metadatas.capabilities = {json.dumps(','.join(capabilities))}",
              'transport.protocol = "wss"',
              f"transport.tls.serverName = {json.dumps(relay_host)}"]
     if cfg.get("ca_file"):
@@ -90,12 +98,28 @@ def frpc_config(cfg):
 
 
 class Agent:
+    """The machine's agent. A subclass may add operations (routes), listeners (listeners) and steps to start and
+    stop (extend start and stop, calling the base class's); run it with main(agent_class)."""
     def __init__(self, config):
         self.config = config
         self.token_lock = asyncio.Lock()
         self.tokens = {}
         self.client = None
         self.frpc = None
+
+    def routes(self):
+        """The operations the broker may call, by name: each is served as POST /_agent/<name> and announced as a
+        capability. A subclass adds its own to the base class's."""
+        return {"token": self.token, "revoke": self.revoke, "sessions": self.sessions}
+
+    def capabilities(self):
+        """What this agent announces at every relay login: the names of its operations."""
+        return sorted(self.routes())
+
+    async def listeners(self):
+        """Listeners besides the tunnel's, started once the agent has started: aiohttp AppRunners, set up and
+        listening. main cleans them up, before the tunnel's, when the agent stops. None by default."""
+        return []
 
     async def reset_tokens(self):
         """Revoke every Zellij web token, so only tokens minted in this lifetime are valid."""
@@ -154,6 +178,9 @@ class Agent:
         return web.json_response({"ok": True})
 
     async def proxy(self, request):
+        if request.path == "/_agent" or request.path.startswith("/_agent/"):
+            # An operation this agent does not offer is refused here, never passed on to Zellij.
+            raise web.HTTPNotFound(text="Unknown agent operation")
         headers = {"Host": "127.0.0.1:8082", "Accept-Encoding": "identity"}
         for name in ("Cookie", "Content-Type"):
             if name in request.headers:
@@ -171,7 +198,8 @@ class Agent:
         return await forward(request, self.client, url, headers)
 
     async def start(self, app):
-        text = frpc_config(self.config)  # Refuse an incomplete enrollment target before starting anything.
+        # Refuse an incomplete enrollment target before starting anything.
+        text = frpc_config(self.config, self.capabilities())
         # Wait for the owner-side helper before admitting tunnel traffic.
         for attempt in range(60):
             try:
@@ -202,21 +230,28 @@ class Agent:
         # Zellij and its shell deliberately survive agent/tunnel restarts.
 
 
-async def main():
+def application(agent):
+    """The routes behind the tunnel: the agent's operations, then Zellij's web server for everything else."""
+    app = web.Application(middlewares=[agent.authenticate], client_max_size=MAX_BODY)
+    for name, handler in agent.routes().items():
+        app.router.add_post("/_agent/" + name, handler)
+    app.router.add_route("*", "/{path:.*}", agent.proxy)
+    return app
+
+
+async def main(agent_class=Agent):
+    """Runs the agent, or a subclass of Agent, until it is stopped or its tunnel exits."""
     os.umask(0o077)
     protect_process()
     config = json.loads(Path(os.environ["RT_MACHINE_FILE"]).read_text())
-    agent = Agent(config)
-    app = web.Application(middlewares=[agent.authenticate], client_max_size=MAX_BODY)
-    app.router.add_post("/_agent/token", agent.token)
-    app.router.add_post("/_agent/revoke", agent.revoke)
-    app.router.add_post("/_agent/sessions", agent.sessions)
-    app.router.add_route("*", "/{path:.*}", agent.proxy)
+    agent = agent_class(config)
+    app = application(agent)
     app.on_startup.append(agent.start)
     app.on_cleanup.append(agent.stop)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", 8083).start()
+    runners = [runner]
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -224,12 +259,14 @@ async def main():
     exited = asyncio.create_task(agent.frpc.wait())
     stopping = asyncio.create_task(stop.wait())
     try:
+        runners += await agent.listeners()
         await asyncio.wait((exited, stopping), return_when=asyncio.FIRST_COMPLETED)
         if exited.done():
             raise RuntimeError("frpc exited; restart agent to restore tunnel")
     finally:
         stopping.cancel()
-        await runner.cleanup()
+        for each in reversed(runners):
+            await each.cleanup()
         await exited
 
 

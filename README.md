@@ -114,6 +114,8 @@ from a checkout.
 - [Configuration](docs/configuration.md): every setting of the server and the agent.
 - [Security](docs/security.md): what Rootkeel protects, and what it does not.
 - [Operations](docs/operations.md): backups, upgrades, rotating the owner credential, revoking access.
+- [Extending](docs/extending.md): adding operations, listeners and routes to the agent and the
+  terminal helper in Python.
 
 ## Project status
 

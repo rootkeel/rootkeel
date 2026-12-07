@@ -36,6 +36,13 @@ class TerminalTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result.status, 400)
                 self.assertEqual(command.await_count, calls)
 
+    async def test_extra_routes_are_served_beside_the_helpers_own(self):
+        async def extra(request):
+            return web.Response(text="extra")
+        async with TestClient(TestServer(application(extra_routes=[web.post("/extra", extra)]))) as client:
+            self.assertEqual(await (await client.post("/extra")).text(), "extra")
+            self.assertEqual(await (await client.get("/ready")).text(), "ready")
+
     async def test_no_sessions_lists_nothing_but_other_failures_fail(self):
         # Zellij lists no sessions by exiting 1 with no output.
         with tempfile.TemporaryDirectory() as directory:
@@ -140,6 +147,21 @@ class AbstractSocketTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.ask(os.getuid()), (200, "token_1: token\n", 200, 1))
         # Any other uid (the shell's own) is refused before anything runs.
         self.assertEqual(await self.ask(os.getuid() + 1), (403, "Only the agent may use the terminal helper", 403, 0))
+
+    async def test_extra_routes_admit_only_the_agent_uid_too(self):
+        async def extra(request):
+            return web.Response(text="extra")
+        for uid, expected in ((os.getuid(), (200, "extra")), (os.getuid() + 1, (403, "Only the agent may use the terminal helper"))):
+            name = "@rt-test/" + secrets.token_hex(8)
+            runner = web.AppRunner(application(uid, [web.post("/extra", extra)]))
+            await runner.setup()
+            try:
+                await web.UnixSite(runner, peer.address(name)).start()
+                async with ClientSession(connector=UnixConnector(path=peer.address(name))) as client:
+                    async with client.post("http://localhost/extra") as response:
+                        self.assertEqual((response.status, await response.text()), expected, uid)
+            finally:
+                await runner.cleanup()
 
     async def test_abstract_socket_without_the_agent_uid_does_not_start(self):
         with patch.dict(os.environ, {"RT_TERMINAL_SOCKET": "@rt-test/" + secrets.token_hex(8)}), \

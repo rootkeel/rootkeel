@@ -125,6 +125,95 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, 400)
 
 
+class Extended(Agent):
+    """An agent with one more operation, as a subclass adds one."""
+    def routes(self):
+        return super().routes() | {"echo": self.echo}
+
+    async def echo(self, request):
+        return web.json_response(await request.json())
+
+
+class AgentApplicationTests(unittest.IsolatedAsyncioTestCase):
+    """The routes behind the tunnel: the agent's operations, then Zellij's web server, but never for an operation."""
+    HEADERS = {"Authorization": "Bearer " + "m" * 40}
+
+    async def serve(self, agent):
+        from rootkeel.agent import application
+        client = TestClient(TestServer(application(agent)))
+        await client.start_server()
+        self.addAsyncCleanup(client.close)
+        return client
+
+    async def test_unknown_operations_are_refused_rather_than_passed_to_zellij(self):
+        client = await self.serve(Agent({"credential": "m" * 40}))
+        with patch("rootkeel.agent.forward", AsyncMock(return_value=web.Response(text="zellij"))) as zellij, \
+                patch("rootkeel.agent.command", AsyncMock(return_value="main\n")):
+            for method, path in (("POST", "/_agent/nosuch"), ("POST", "/_agent/token/extra"), ("GET", "/_agent/sessions"),
+                                 ("POST", "/_agent/"), ("POST", "/_agent")):
+                response = await client.request(method, path, headers=self.HEADERS, json={})
+                self.assertEqual((response.status, await response.text()), (404, "Unknown agent operation"), path)
+            zellij.assert_not_awaited()
+            response = await client.post("/_agent/sessions", headers=self.HEADERS, json={})
+            self.assertEqual(await response.json(), {"sessions": ["main"]})
+            self.assertEqual(await (await client.get("/main", headers=self.HEADERS)).text(), "zellij")
+        # The machine credential comes first, for operations known or not.
+        self.assertEqual((await client.post("/_agent/nosuch", json={})).status, 401)
+
+    async def test_a_subclass_serves_its_operation_and_announces_it(self):
+        from rootkeel.agent import frpc_config
+        agent = Extended({"credential": "m" * 40})
+        client = await self.serve(agent)
+        response = await client.post("/_agent/echo", headers=self.HEADERS, json={"x": 1})
+        self.assertEqual(await response.json(), {"x": 1})
+        self.assertEqual(agent.capabilities(), ["echo", "revoke", "sessions", "token"])
+        text = frpc_config(FrpcTargetTests.MACHINE | {"relay_host": "relay.example.org"}, agent.capabilities())
+        self.assertIn('metadatas.capabilities = "echo,revoke,sessions,token"\n', text)
+
+    async def test_main_runs_a_subclass_and_stops_its_listeners_before_the_tunnel(self):
+        import json
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from rootkeel import agent as module
+        events = []
+
+        class Recorded(Extended):
+            async def start(self, app):
+                events.append("start " + self.config["credential"])
+                self.frpc = SimpleNamespace(returncode=1, wait=AsyncMock(return_value=1))  # The tunnel exits at once.
+
+            async def stop(self, app):
+                events.append("stop")
+                await super().stop(app)
+
+            async def listeners(self):
+                async def stopped(app):
+                    events.append("listener stopped")
+                extra = web.Application()
+                extra.on_cleanup.append(stopped)
+                runner = web.AppRunner(extra)
+                await runner.setup()
+                events.append("listener started")
+                return [runner]
+
+        site = MagicMock(return_value=SimpleNamespace(start=AsyncMock()))
+        with tempfile.TemporaryDirectory() as directory:
+            machine = Path(directory) / "machine.json"
+            machine.write_text(json.dumps({"credential": "m" * 40}))
+            mask = os.umask(0o022)
+            try:
+                with patch.dict(os.environ, {"RT_MACHINE_FILE": str(machine)}), \
+                        patch.object(module, "protect_process") as protect, patch.object(module.web, "TCPSite", site):
+                    with self.assertRaisesRegex(RuntimeError, "frpc exited"):
+                        await module.main(Recorded)
+            finally:
+                os.umask(mask)  # main() sets its own
+        protect.assert_called_once_with()
+        self.assertEqual(site.call_args.args[1:], ("127.0.0.1", 8083))
+        self.assertEqual(events, ["start " + "m" * 40, "listener started", "listener stopped", "stop"])
+
+
 class FrpcTargetTests(unittest.TestCase):
     MACHINE = {"id": "m_x", "credential": "c" * 40, "domain": "m_x.rt.internal"}
 
@@ -139,6 +228,17 @@ class FrpcTargetTests(unittest.TestCase):
         # The broker learns at the relay login which agent protocol this machine speaks.
         self.assertIn('metadatas.protocol = "1"\n', text)
         self.assertLess(text.index("metadatas.protocol"), text.index("[[proxies]]"))
+        # And which operations it offers.
+        self.assertIn('metadatas.capabilities = "revoke,sessions,token"\n', text)
+        self.assertLess(text.index("metadatas.capabilities"), text.index("[[proxies]]"))
+
+    def test_capability_names_are_plain(self):
+        from rootkeel.agent import frpc_config
+        target = self.MACHINE | {"relay_host": "relay.example.org"}
+        for names in (["Token"], ["a,b"], ["x" * 33], [""], ["-x"], [7]):
+            with self.assertRaises(ValueError, msg=names):
+                frpc_config(target, names)
+        self.assertIn('metadatas.capabilities = ""\n', frpc_config(target, []))
 
     def test_credential_without_port_defaults_to_https(self):
         from rootkeel.agent import frpc_config
