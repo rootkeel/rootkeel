@@ -799,6 +799,71 @@ console.log(JSON.stringify([run(Array(6).fill([true, false])), run([[false, fals
             self.assertIsNone(protocol(), junk)
         self.assertTrue((await login({"machine": "m_test", "credential": "wrong", "protocol": "2"}))["reject"])
 
+    async def test_relay_login_records_the_announced_agent_capabilities(self):
+        async def login(metas):
+            response = await self.private.post("/_frp", json={"op": "Login", "content": {"metas": metas}})
+            self.assertIn("run_id", (await response.json())["content"])
+            return self.broker.store.one("SELECT capabilities FROM relay_logins WHERE machine='m_test'")["capabilities"]
+        credential = {"machine": "m_test", "credential": "m" * 40, "protocol": "1"}
+        self.assertEqual(await login(credential | {"capabilities": "token,revoke,sessions,extra-op"}),
+                         "extra-op,revoke,sessions,token")
+        # Only plain names are kept. An agent that announces an empty list is told apart from one that announces none.
+        self.assertEqual(await login(credential | {"capabilities": "Token, sessions ,,a b,../x,-x," + "x" * 33}), "sessions")
+        self.assertEqual(await login(credential | {"capabilities": ""}), "")
+        for junk in ({}, {"capabilities": ["token"]}, {"capabilities": 7}):
+            self.assertIsNone(await login(credential | junk), junk)
+        many = await login(credential | {"capabilities": ",".join(f"op-{i}" for i in range(100))})
+        self.assertEqual(len(many.split(",")), broker.MAX_CAPABILITIES)
+
+    def test_every_agent_offers_what_the_broker_takes_as_core(self):
+        from rootkeel import agent
+        self.assertEqual(set(agent.CAPABILITIES), broker.CORE_CAPABILITIES)
+        self.assertEqual(agent.Agent({}).capabilities(), list(agent.CAPABILITIES))
+
+    async def test_the_broker_calls_only_what_the_agent_offers(self):
+        def announce(capabilities, protocol=1):
+            self.broker.store.execute("DELETE FROM relay_logins WHERE machine='m_test'")
+            self.broker.store.execute("INSERT INTO relay_logins(run_id,machine,protocol,capabilities) VALUES('run-1','m_test',?,?)",
+                                      (protocol, capabilities))
+
+        async def refused(body, missing):
+            calls = len(self.agent_requests)
+            response = await self.client.post("/api/grants", headers=self.host | self.owner, json=body)
+            self.assertEqual((response.status, await response.text()),
+                             (409, f"Machine m_test's agent does not offer {missing}; update its agent"), body)
+            self.assertEqual(self.agent_requests[calls:], [], body)
+        announce("revoke,sessions,token")
+        await self.grant()
+        # Without the session list, only a new session can be asked for, since that needs none.
+        announce("revoke,token")
+        await refused({"session": "main"}, "sessions")
+        await self.grant(session="new", create=True)
+        # Without a token to mint, or a way to revoke it, nothing starts.
+        announce("sessions")
+        await refused({"session": "main", "create": True}, "revoke, token")
+        # An agent that announces only its protocol offers what legacy_capabilities says: the core operations.
+        announce(None)
+        await self.grant()
+        with patch.object(Broker, "legacy_capabilities", lambda self, protocol: frozenset() if protocol == 1 else broker.CORE_CAPABILITIES):
+            await refused({"session": "main"}, "revoke, sessions, token")
+            announce(None, protocol=2)
+            await self.grant()
+        # An operation beyond the core ones is called only once the agent offers it.
+        machine = {"id": "m_test", "secret": "m" * 40}
+        with self.assertRaises(web.HTTPConflict):
+            await self.broker.agent(machine, "/_agent/extra", {})
+        self.assertNotIn(("m_test", "/_agent/extra"), self.agent_requests)
+        announce("extra,revoke,sessions,token")
+        with self.assertRaises(web.HTTPServiceUnavailable):  # The fake agent answers it with no JSON.
+            await self.broker.agent(machine, "/_agent/extra", {})
+        self.assertIn(("m_test", "/_agent/extra"), self.agent_requests)
+        # The owner sees what each agent announced.
+        state = await (await self.client.get("/api/state", headers=self.host | self.owner)).json()
+        self.assertEqual(state["machines"][0]["capabilities"], ["extra", "revoke", "sessions", "token"])
+        announce(None)
+        state = await (await self.client.get("/api/state", headers=self.host | self.owner)).json()
+        self.assertIsNone(state["machines"][0]["capabilities"])
+
     async def test_terminal_text_split_never_ends_inside_a_character(self):
         grant = await self.grant()
         control, terminal = await self.sockets(grant)

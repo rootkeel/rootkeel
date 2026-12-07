@@ -22,6 +22,12 @@ from .transport import MAX_BODY, bridge, forward
 VERSION = "0.45.1"
 # The oldest agent protocol (rootkeel.agent.PROTOCOL) this broker serves; an older agent is told to update.
 MIN_AGENT_PROTOCOL = 1
+# What an agent offers, as capabilities it announces at every relay login: each names an operation the broker may
+# call, POST /_agent/<name>. Agents of protocol 1 that announce none offer these (see Broker.legacy_capabilities).
+CORE_CAPABILITIES = frozenset({"token", "revoke", "sessions"})
+CAPABILITY = re.compile(r"[a-z][a-z0-9-]{0,31}\Z")
+# Capabilities kept per relay login; any beyond are dropped.
+MAX_CAPABILITIES = 64
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 GRANT_PATH = re.compile(r"/g/(g_[0-9a-f]{24})(/.*)\Z")
 # The single owner's id in the store and audit.
@@ -97,6 +103,15 @@ def internal_url(value):
         raise config.ConfigError(["RT_RELAY_VHOST_URL is required: the relay's private vhost listener, for "
                                   "example http://relay:8080"])
     return value.rstrip("/")
+
+
+def announced_capabilities(value):
+    """A relay login's capabilities metadata as stored: its valid names, sorted and comma-separated; None when the
+    agent announced none."""
+    if not isinstance(value, str):
+        return None
+    names = sorted({name.strip() for name in value.split(",") if CAPABILITY.fullmatch(name.strip())})
+    return ",".join(names[:MAX_CAPABILITIES])
 
 
 def machine_name(value):
@@ -189,12 +204,15 @@ class Broker:
         return [self.grant_view(self.store.grant(row["id"])) for row in rows]
 
     def owner_machines(self, owner):
-        """The owner's machines, enabled ones first, each with the agent protocol of its last relay login."""
-        rows = self.store.db.execute("SELECT m.id, m.name, m.enabled, m.enrolled, l.protocol FROM machines m "
-                                     "LEFT JOIN relay_logins l ON l.machine=m.id WHERE m.owner=? "
+        """The owner's machines, enabled ones first, each with the agent protocol and capabilities of its last relay
+        login (capabilities null when the agent announced none)."""
+        rows = self.store.db.execute("SELECT m.id, m.name, m.enabled, m.enrolled, l.protocol, l.capabilities "
+                                     "FROM machines m LEFT JOIN relay_logins l ON l.machine=m.id WHERE m.owner=? "
                                      "ORDER BY m.enabled DESC, m.enrolled", (owner,)).fetchall()
         return [{"id": r["id"], "name": r["name"], "enabled": bool(r["enabled"]), "enrolled": r["enrolled"],
-                 "protocol": r["protocol"]} for r in rows]
+                 "protocol": r["protocol"],
+                 "capabilities": None if r["capabilities"] is None else [n for n in r["capabilities"].split(",") if n]}
+                for r in rows]
 
     def headers(self, machine, cookie=None):
         headers = {"Host": machine["id"] + config.INTERNAL_SUFFIX, "Authorization": "Bearer " + machine["secret"],
@@ -225,6 +243,8 @@ class Broker:
                                                    (owner, name)) is not None
 
     async def agent(self, machine, path, data):
+        """Calls an operation of the machine's agent (path /_agent/<name>), which it must offer."""
+        self.require(machine["id"], path.removeprefix("/_agent/"))
         try:
             async with self.client.post(self.relay + path, headers=self.headers(machine), json=data) as response:
                 if response.status != 200:
@@ -238,8 +258,29 @@ class Broker:
         row = self.store.one("SELECT protocol FROM relay_logins WHERE machine=?", (mid,))
         return row["protocol"] if row else None
 
+    def agent_capabilities(self, mid):
+        """What the machine's agent offers, as it announced at its last relay login. For an agent that announced no
+        capabilities, and before a machine's first relay login, legacy_capabilities answers."""
+        row = self.store.one("SELECT protocol, capabilities FROM relay_logins WHERE machine=?", (mid,))
+        if row and row["capabilities"] is not None:
+            return frozenset(name for name in row["capabilities"].split(",") if name)
+        return self.legacy_capabilities(row["protocol"] if row else None)
+
+    def legacy_capabilities(self, protocol):
+        """What an agent that announces no capabilities offers, by the protocol it announced (None: none, or no relay
+        login yet). Every such Rootkeel agent offers the core operations; a subclass that also serves agents numbered
+        otherwise maps their protocols here."""
+        return CORE_CAPABILITIES
+
+    def require(self, mid, *capabilities):
+        """Refuses, with how to fix it, calls the machine's agent does not offer."""
+        missing = sorted(set(capabilities) - self.agent_capabilities(mid))
+        if missing:
+            raise web.HTTPConflict(text=f"Machine {mid}'s agent does not offer {', '.join(missing)}; update its agent")
+
     async def sessions(self, machine):
         """The machine's Zellij session names."""
+        self.require(machine["id"], "sessions")
         try:
             async with self.client.post(self.relay + "/_agent/sessions", headers=self.headers(machine), json={}) as response:
                 listed = (await response.json(content_type=None)).get("sessions") if response.status == 200 else None
@@ -324,6 +365,8 @@ class Broker:
             if protocol is not None and protocol < MIN_AGENT_PROTOCOL:
                 raise web.HTTPConflict(text=f"Machine {machine['id']} runs an older agent (protocol {protocol}) than this "
                                             f"broker supports ({MIN_AGENT_PROTOCOL} or later); update its agent")
+            # Before anything starts: issuing mints a token, and a grant that cannot finish revokes it.
+            self.require(machine["id"], "token", "revoke", *(() if create else ("sessions",)))
             if not create:
                 # Zellij would quietly start a new, empty session for any other name.
                 existing = await self.sessions(machine)
@@ -408,11 +451,12 @@ class Broker:
             if allowed:
                 content["run_id"] = secrets.token_hex(8)
                 self.store.execute("DELETE FROM relay_logins WHERE machine=?", (machine["id"],))
-                # The agent protocol it speaks; NULL when it announces none.
+                # The agent protocol it speaks and the operations it offers; NULL when it announces none.
                 protocol = meta.get("protocol")
                 protocol = int(protocol) if isinstance(protocol, str) and re.fullmatch(r"[1-9][0-9]{0,3}", protocol) else None
-                self.store.execute("INSERT INTO relay_logins(run_id,machine,protocol) VALUES(?,?,?)",
-                                   (content["run_id"], machine["id"], protocol))
+                self.store.execute("INSERT INTO relay_logins(run_id,machine,protocol,capabilities) VALUES(?,?,?,?)",
+                                   (content["run_id"], machine["id"], protocol,
+                                    announced_capabilities(meta.get("capabilities"))))
                 self.store.audit("relay-login", actor="machine", machine=machine["id"])
                 return web.json_response({"unchange": False, "content": content})
         else:

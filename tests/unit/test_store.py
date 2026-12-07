@@ -105,6 +105,38 @@ class StoreEncryptionTests(unittest.TestCase):
         self.store = Store(str(self.path), self.key)
         self.assert_credentials(self.store)
 
+    def test_an_older_database_gains_the_columns_added_since(self):
+        self.populate()
+        self.store.execute("INSERT INTO relay_logins(run_id,machine,protocol) VALUES('run-1','m_test',1)")
+        self.store.db.close()
+
+        def columns():
+            raw = sqlite3.connect(self.path)
+            try:
+                return [row[1] for row in raw.execute("PRAGMA table_info(relay_logins)")]
+            finally:
+                raw.close()
+
+        def change(*statements):
+            raw = sqlite3.connect(self.path)
+            try:
+                for statement in statements:
+                    raw.execute(statement)
+                raw.commit()
+            finally:
+                raw.close()
+        # As a broker that predates the column wrote it; a database of an unknown version is refused untouched.
+        change("ALTER TABLE relay_logins DROP COLUMN capabilities", "PRAGMA user_version=99")
+        with self.assertRaisesRegex(ValueError, "Unsupported broker database version"):
+            Store(str(self.path), self.key)
+        self.assertEqual(columns(), ["run_id", "machine", "protocol"])
+        change(f"PRAGMA user_version={Store.SCHEMA_VERSION}")
+        self.store = Store(str(self.path), self.key)
+        self.assertEqual(columns(), ["run_id", "machine", "protocol", "capabilities"])
+        self.assertEqual(self.store.one("SELECT * FROM relay_logins"),
+                         {"run_id": "run-1", "machine": "m_test", "protocol": 1, "capabilities": None})
+        self.assert_credentials(self.store)
+
     def test_grants_name_their_machine(self):
         self.populate()
         self.assertIsNone(self.store.grant("g_test")["machine_name"])

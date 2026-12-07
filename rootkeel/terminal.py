@@ -72,22 +72,25 @@ async def ready(request):
     return web.Response(text="ready")
 
 
-def application(agent_uid=None):
-    """The helper's routes; with agent_uid, for that uid only."""
+def application(agent_uid=None, extra_routes=()):
+    """The helper's routes, and extra_routes (aiohttp route definitions, such as web.post(path, handler)) beside
+    them; with agent_uid, all of them for that uid only."""
     middlewares = [] if agent_uid is None else [peer.only(agent_uid, "Only the agent may use the terminal helper")]
     app = web.Application(client_max_size=1024, middlewares=middlewares)
     app.router.add_post("/token", token_command)
     app.router.add_get("/ready", ready)
+    app.router.add_routes(extra_routes)
     return app
 
 
-async def main():
+async def main(extra_routes=()):
+    """Runs the helper, with extra_routes as in application, until it is stopped."""
     os.umask(0o077)
     path = os.environ.get("RT_TERMINAL_SOCKET", "/run/rootkeel-helper/terminal.sock")
     agent_uid = os.environ.get("RT_TERMINAL_PEER_UID")
     if peer.abstract(path) and not agent_uid:
         raise ValueError("An abstract RT_TERMINAL_SOCKET needs RT_TERMINAL_PEER_UID, the agent's uid")
-    app = application(int(agent_uid) if agent_uid else None)
+    app = application(int(agent_uid) if agent_uid else None, extra_routes)
     app.on_startup.append(start)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()

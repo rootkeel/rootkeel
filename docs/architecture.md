@@ -70,6 +70,15 @@ requests that need a machine (`rt grant`, `rt attach`, `rt machine-revoke`) must
 name; with a single machine it is chosen by default. All machines' terminals are served on the
 owner's terminal origin.
 
+## Agent versions
+
+At every relay login an agent announces its protocol and its capabilities: the operations the
+broker may call on it, each `POST /_agent/<name>`. Every agent offers `token`, `revoke` and
+`sessions`. The broker records both, lists them in `GET /api/state`, and asks an agent only for what
+it announced; a grant that needs more is refused with a hint to update the agent. The agent answers
+404 for any other `/_agent/` path rather than passing it on to Zellij. Extensions can add
+operations of their own: see [Extending](extending.md).
+
 ## State
 
 The broker's SQLite database (`<state>/db/broker.sqlite`) holds enrollments, machines, relay

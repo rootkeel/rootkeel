@@ -52,7 +52,8 @@ class Store:
           id TEXT PRIMARY KEY, secret TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
           owner TEXT NOT NULL, name TEXT, enrolled REAL NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS relay_logins (
-          run_id TEXT PRIMARY KEY, machine TEXT NOT NULL REFERENCES machines(id), protocol INTEGER);
+          run_id TEXT PRIMARY KEY, machine TEXT NOT NULL REFERENCES machines(id), protocol INTEGER,
+          capabilities TEXT);
         CREATE TABLE IF NOT EXISTS grants (
           id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL,
           machine TEXT NOT NULL REFERENCES machines(id), session TEXT NOT NULL,
@@ -98,18 +99,26 @@ class Store:
             raise ValueError("Database credential authentication failed; check the encryption key and database") from None
 
     SCHEMA_VERSION = 1
+    # Columns added to a schema version's tables since its first release. Brokers that predate one ignore it, so
+    # it needs no new version; an existing database gains it when it is opened.
+    ADDED_COLUMNS = (("relay_logins", "capabilities", "TEXT"),)
 
     def migrate(self):
-        """Stamp a new database with the schema version; check that an existing one opens with this key."""
+        """Stamp a new database with the schema version; check that an existing one opens with this key. Either
+        gains the columns added since (ADDED_COLUMNS)."""
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
         if version == 0:
             if any(self.db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() for table, _, _ in self.FIELDS):
                 raise ValueError("Unsupported broker database: it holds rows but no schema version")
             self.db.execute(f"PRAGMA user_version={self.SCHEMA_VERSION}")
-            self.db.commit()
-            return
-        if version != self.SCHEMA_VERSION:
+        elif version != self.SCHEMA_VERSION:
             raise ValueError("Unsupported broker database version")
+        for table, column, kind in self.ADDED_COLUMNS:
+            if column not in {row["name"] for row in self.db.execute(f"PRAGMA table_info({table})")}:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        self.db.commit()
+        if version == 0:
+            return
         for table, column, pk in self.FIELDS:
             for identity, value in self.db.execute(f"SELECT {pk},{column} FROM {table}").fetchall():
                 self.unseal(value, table + "." + column, identity)
