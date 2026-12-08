@@ -202,8 +202,8 @@ class Broker:
         """Called once a grant is stored, before it is returned to the owner who asked for it."""
 
     def grant_ended(self, grant):
-        """Why this grant no longer admits anyone, beyond a revoke, its machine revoked or an operator time limit; None
-        while it still does. A reason ends the grant as a revoke does (invalidate)."""
+        """Why this grant no longer admits anyone, beyond a revoke, its machine or issuing device revoked or an operator
+        time limit; None while it still does. A reason ends the grant as a revoke does (invalidate)."""
         return None
 
     async def machine_revoked(self, mid):

@@ -85,8 +85,8 @@ Events, each called once the broker has done its part:
 - `async grant_issued(grant, request)`: a grant was stored, before it is returned to the owner.
 - `grant_ended(grant)` returns why a grant no longer admits anyone, or `None` while it still does.
   A reason ends the grant as a revoke does: its sockets close within a second, and the reason is
-  recorded as its `revoked` value. By default only a revoke, a revoked machine or an operator time
-  limit ends a grant.
+  recorded as its `revoked` value. By default only a revoke, a revoked machine, a revoked device
+  that issued it or an operator time limit ends a grant.
 - `async machine_revoked(machine_id)`: the owner revoked a machine and its grants ended. The
   operator CLI, which runs in another process, does not call it.
 - `async relay_login(machine, run_id, meta)`: a machine's agent logged in to the relay with a valid
