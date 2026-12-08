@@ -689,6 +689,8 @@ rt grant main
 
 prints one line of JSON with the fields `id` (the grant, `g_…`), `machine`, `url`, `token`,
 `expires` and `permanent`. The `url` looks like `https://owner.term.example.com/g/g_…/main`.
+(A server extended to serve each owner on a host of their own adds `terminal_domain`; see
+[extending.md](extending.md).)
 Open the `url` in any browser, on any device, and paste the `token` into the
 "Sign in to the terminal" form. The browser stays signed in to that session until you revoke the
 grant: `rt grants` lists open grants, `rt revoke g_…` ends one. With several machines, add

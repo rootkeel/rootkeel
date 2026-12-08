@@ -200,6 +200,59 @@ class CLITests(unittest.TestCase):
             self.assertIn("is not on https://term.staging.corp-example.net:8443", message)
             self.assertEqual(calls[-1][1], "/api/revoke")
 
+    def test_attach_url_on_an_owner_host_the_server_reports(self):
+        # A server that serves each owner on a host of their own reports the domain of those hosts with the grant.
+        path = "/g/" + "g_" + "a" * 24 + "/main"
+        for url, domain in (("https://alice.corp-example.net:8443" + path, "corp-example.net"),
+                            ("https://alice.term.corp-example.net:8443" + path, "term.corp-example.net"),
+                            ("https://owner.corp-example.net:8443" + path, "corp-example.net"),
+                            ("https://0wner-2.corp-example.net:8443" + path, "corp-example.net")):
+            grant = {"id": "g_" + "a" * 24, "token": "capability", "url": url, "terminal_domain": domain,
+                     "expires": time.time() + 60}
+            calls, child = [], Mock()
+            result, message = self.run_main(self.grant_server(grant, calls), child,
+                                            url="https://term.corp-example.net:8443")
+            self.assertEqual(result, 0, url)
+            self.assertEqual(child.call_args.args[0][1], "attach")
+
+    def test_attach_url_off_the_reported_owner_hosts_refused_and_grant_revoked(self):
+        path = "/g/" + "g_" + "a" * 24 + "/main"
+        base = "https://term.corp-example.net:8443"
+        for url, domain, origin in (
+                # Never the API's own host.
+                ("https://term.corp-example.net:8443" + path, "corp-example.net", base),
+                # Unreported, only owner.<base host>.
+                ("https://alice.corp-example.net:8443" + path, None, base),
+                ("https://alice.term.corp-example.net:8443" + path, None, base),
+                # The domain must be the base's host or its parent, and the URL one label below it.
+                ("https://alice.other-example.net:8443" + path, "other-example.net", base),
+                ("https://alice.net:8443" + path, "net", base),
+                ("https://alice.corp-example.net:8443" + path, "term.corp-example.net", base),
+                ("https://a.b.corp-example.net:8443" + path, "corp-example.net", base),
+                ("https://a.b.corp-example.net:8443" + path, "b.corp-example.net", base),
+                ("https://alice.term.test" + path, "test", "https://term.test"),
+                ("https://alice.test" + path, "test", "https://term.test"),
+                # The base's scheme and port, a valid label, a domain that is text.
+                ("https://alice.corp-example.net" + path, "corp-example.net", base),
+                ("https://alice.corp-example.net:9443" + path, "corp-example.net", base),
+                ("http://alice.corp-example.net:8443" + path, "corp-example.net", base),
+                ("https://-alice.corp-example.net:8443" + path, "corp-example.net", base),
+                ("https://al_ice.corp-example.net:8443" + path, "corp-example.net", base),
+                ("https://" + "a" * 64 + ".corp-example.net:8443" + path, "corp-example.net", base),
+                ("https://alice.corp-example.net:8443" + path, ["corp-example.net"], base),
+                ("https://alice.corp-example.net:8443" + path, "", base),
+                # No domains below an address.
+                ("https://1.0.113.10" + path, "0.113.10", "https://203.0.113.10"),
+                ("https://alice.203.0.113.10" + path, "203.0.113.10", "https://203.0.113.10")):
+            grant = {"id": "g_" + "a" * 24, "token": "capability", "url": url, "terminal_domain": domain,
+                     "expires": time.time() + 60}
+            calls, child = [], Mock()
+            result, message = self.run_main(self.grant_server(grant, calls), child, url=origin)
+            self.assertEqual(result, 2, (url, domain))
+            child.assert_not_called()
+            self.assertIn("is not on " + origin, message)
+            self.assertEqual(calls[-1][1], "/api/revoke")
+
     def run_cli(self, argv, request):
         with tempfile.TemporaryDirectory() as directory:
             credential = Path(directory) / "owner"
@@ -258,6 +311,22 @@ class CLITests(unittest.TestCase):
         self.assertFalse(any(any(row) for row in modules[:border] + modules[border + size:]))
         self.assertFalse(any(any(row[:border] + row[border + size:]) for row in modules))
         self.assertEqual([row[border:border + size] for row in modules[border:border + size]], expected)
+
+    def test_grant_qr_on_an_owner_host_the_server_reports(self):
+        gid = "g_" + "b" * 24
+        grant = {"id": gid, "token": "Secret-Token_123", "url": "https://alice.term.test/g/" + gid + "/main",
+                 "terminal_domain": "term.test"}
+        result, out, err = self.run_cli(["grant", "main", "--qr"], Mock(return_value=json.dumps(grant).encode()))
+        self.assertEqual((result, err), (0, ""))
+        self.assertEqual(out.splitlines()[-2], grant["url"])
+        for domain in (None, "test", "alice.term.test"):
+            calls = []
+            def request(base, path, credential, data=None, ca=None):
+                calls.append(path)
+                return json.dumps(grant | {"terminal_domain": domain}).encode()
+            result, out, err = self.run_cli(["grant", "main", "--qr"], request)
+            self.assertEqual((result, out, calls), (2, "", ["/api/grants", "/api/revoke"]), domain)
+            self.assertIn("is not on https://term.test; the grant was revoked", err)
 
     def test_grant_qr_refuses_a_url_off_this_server_and_revokes_the_grant(self):
         gid = "g_" + "b" * 24
