@@ -83,7 +83,9 @@ Who acts, and on which host:
   parent (for example `alice.example.com` for `term.example.com`), on the public port and never
   the public host itself. A grant on a host other than the built-in one reports the domain below
   which it lies as `terminal_domain`, which rt checks; without it rt accepts only
-  `owner.<public host>`.
+  `owner.<public host>`. rt takes the parent only when the public host has three labels or more,
+  and trusts the reported domain as configured without consulting the public suffix list: only
+  report a parent domain the operator controls, never a shared one such as `duckdns.org`.
 
 Events, each called once the broker has done its part:
 

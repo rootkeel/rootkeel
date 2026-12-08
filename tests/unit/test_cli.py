@@ -232,6 +232,9 @@ class CLITests(unittest.TestCase):
                 ("https://a.b.corp-example.net:8443" + path, "b.corp-example.net", base),
                 ("https://alice.term.test" + path, "test", "https://term.test"),
                 ("https://alice.test" + path, "test", "https://term.test"),
+                # The parent only of a host of three labels or more, so never a one-label suffix.
+                ("https://alice.org" + path, "org", "https://duckdns.org"),
+                ("https://alice.uk" + path, "uk", "https://co.uk"),
                 # The base's scheme and port, a valid label, a domain that is text.
                 ("https://alice.corp-example.net" + path, "corp-example.net", base),
                 ("https://alice.corp-example.net:9443" + path, "corp-example.net", base),
