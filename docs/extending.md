@@ -78,7 +78,14 @@ Who acts, and on which host:
 - `owner_host(owner)` is the hostname that serves the owner's terminals: grant URLs and the browser
   origin check use it. By default it is the configured terminal hostname. `host_owner(host)` maps a
   request's `Host` header back: `None` for the public host, the owner for that owner's host, and a
-  refusal for any other. With owners on hosts of their own, override both.
+  refusal for any other. With owners on hosts of their own, override both. `rt attach` and
+  `rt grant --qr` accept such a host only when it is one DNS label below the public host or its
+  parent (for example `alice.example.com` for `term.example.com`), on the public port and never
+  the public host itself. A grant on a host other than the built-in one reports the domain below
+  which it lies as `terminal_domain`, which rt checks; without it rt accepts only
+  `owner.<public host>`. rt takes the parent only when the public host has three labels or more,
+  and trusts the reported domain as configured without consulting the public suffix list: only
+  report a parent domain the operator controls, never a shared one such as `duckdns.org`.
 
 Events, each called once the broker has done its part:
 

@@ -178,6 +178,8 @@ class BrokerFixture(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         grant = await response.json()
         self.assertEqual(grant["url"], self.owner_origin("owner") + "/g/" + grant["id"] + "/" + params.get("session", "main"))
+        # On the built-in terminal host, which rt accepts without being told, a grant reports no terminal domain.
+        self.assertNotIn("terminal_domain", grant)
         self.current_grant = grant
         return grant
 

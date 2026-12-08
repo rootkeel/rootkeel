@@ -47,6 +47,16 @@ which browsers never send to the server; anyone who scans or photographs the cod
 open grants with `rt grants` and revoke the ones you no longer use; at most 32 are open at a time.
 `rt attach` revokes its own grant when it exits.
 
+`rt attach` and `rt grant --qr` hand a grant's credential only to the server's terminal origin,
+on the scheme and port of `RT_URL`: `owner.<RT_URL host>`, or, when the server reports a terminal
+domain with the grant (a server that serves each owner on a host of their own), one DNS label
+below that domain, which must be the `RT_URL` host or its parent, and never the `RT_URL` host
+itself. A grant URL anywhere else is refused and the grant revoked, so a server set up for another
+domain cannot send the credential there. The reported domain is trusted as the server is
+configured: rt does not consult the public suffix list, so the parent of the `RT_URL` host (taken
+only when that host has three labels or more) must be a domain the operator controls, not a shared
+one such as `duckdns.org` or `github.io`.
+
 `rt attach` passes the grant's Zellij login token to the stock Zellij client on its command line,
 where other processes of the same user (or root) on your computer can see it while it runs. The
 long-lived owner credential is never passed that way, and the client runs with a temporary home

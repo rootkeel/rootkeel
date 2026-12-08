@@ -265,6 +265,13 @@ class Broker:
     def owner_origin(self, owner):
         return config.origin(self.owner_host(owner), self.port)
 
+    def terminal_domain(self, owner):
+        """What a grant reports of its terminal host, so rt accepts its URL: nothing on the built-in host
+        (owner.<public host>, which rt accepts unasked), otherwise {"terminal_domain": the domain under which the
+        owner's host is one label}."""
+        host = self.owner_host(owner).lower()
+        return {} if host == self.terminal_host else {"terminal_domain": host.partition(".")[2]}
+
     def ended(self, grant):
         """Why a grant no longer admits anyone (Store.invalid, then grant_ended), or None."""
         return self.store.invalid(grant) or self.grant_ended(grant)
@@ -512,7 +519,8 @@ class Broker:
             self.store.audit("grant-issued", machine=machine["id"], session=session, grant_id=gid, device=device)
             await self.grant_issued(self.store.grant(gid), request)
             return web.json_response({"id": gid, "token": secret, "machine": machine["id"], **self.expiry({"issued": now}),
-                                      "url": self.owner_origin(owner) + "/g/" + gid + "/" + session})
+                                      "url": self.owner_origin(owner) + "/g/" + gid + "/" + session,
+                                      **self.terminal_domain(owner)})
         if action == "revoke":
             grant = self.store.grant(data.get("id", "")) if isinstance(data.get("id"), str) else None
             if not grant or grant["owner"] != owner:

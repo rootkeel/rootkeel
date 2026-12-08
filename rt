@@ -23,6 +23,7 @@ import argparse
 import contextlib
 import getpass
 import hmac
+import ipaddress
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -49,6 +50,8 @@ ACTIONS = ("attach", "login", "logout", "machines", "enrollment", "enroll", "gra
            "audit", "devices", "device")
 # The start of a device credential from rt login's device flow (rootkeel.devices.PREFIX).
 DEVICE_PREFIX = "rkd_"
+# One DNS label, lower case as URLs give a hostname: the part of a terminal host that names one owner.
+DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
 class CloseWatch:
@@ -460,17 +463,37 @@ def same_origin(url, base):
     return (a.scheme, a.hostname, a.port or 443) == (b.scheme, b.hostname, b.port or 443)
 
 
-def terminal_origin(url, base):
-    """True when url is the owner's terminal origin for base: owner.<base host>, base's port."""
+def terminal_domains(host):
+    """The domains a server whose API is on host may serve terminals under, one label below: host itself, and its
+    parent when that is a name of two labels or more. None for an IP address."""
+    try:
+        ipaddress.ip_address(host)
+        return ()
+    except ValueError:
+        parent = host.partition(".")[2]
+        return (host, parent) if "." in parent else (host,)
+
+
+def terminal_origin(url, base, domain=None):
+    """True when url is a terminal origin for base: base's scheme and port, never base's own host. By default that is
+    owner.<base host>. A server that serves each owner on a host of their own reports the domain of those hosts (a
+    grant's terminal_domain); then any <one DNS label>.<domain> is, where domain is base's host or its parent."""
     a, b = urlsplit(url), urlsplit(base)
-    return (a.scheme == b.scheme == "https" and bool(b.hostname) and a.hostname == "owner." + b.hostname
-            and (a.port or 443) == (b.port or 443))
+    if not (a.scheme == b.scheme == "https" and a.hostname and b.hostname and a.hostname != b.hostname
+            and (a.port or 443) == (b.port or 443)):
+        return False
+    if domain is None:
+        return a.hostname == "owner." + b.hostname
+    label, _, rest = a.hostname.partition(".")
+    return isinstance(domain, str) and rest == domain and domain in terminal_domains(b.hostname) and \
+        bool(DNS_LABEL.fullmatch(label))
 
 
 def grant_url_ok(grant, base, session):
     """True when a grant's URL is base's terminal origin at exactly this grant and session, with nothing appended."""
     url = urlsplit(grant["url"])
-    return bool(re.fullmatch(r"g_[0-9a-f]{24}", grant["id"])) and terminal_origin(grant["url"], base) and \
+    return bool(re.fullmatch(r"g_[0-9a-f]{24}", grant["id"])) and \
+        terminal_origin(grant["url"], base, grant.get("terminal_domain")) and \
         url.path == "/g/" + grant["id"] + "/" + session and not url.query and not url.fragment
 
 

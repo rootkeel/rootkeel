@@ -253,6 +253,8 @@ class OwnerHostTests(BrokerFixture):
         response = await self.client.post("/api/grants", headers=self.host | bob, json={"session": "main"})
         grant = await response.json()
         self.assertEqual((grant["machine"], grant["url"]), ("m_bob", "https://bob.desk.test/g/" + grant["id"] + "/main"))
+        # It reports the domain of the owners' hosts, so rt accepts the URL.
+        self.assertEqual(grant["terminal_domain"], "desk.test")
         page = "/g/" + grant["id"] + "/main"
         self.assertIn("Sign in to the terminal", await (await self.client.get(page, headers={"Host": "bob.desk.test"})).text())
         # The configured terminal host is no longer served.
