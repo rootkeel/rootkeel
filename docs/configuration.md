@@ -54,6 +54,7 @@ other way.
 | `RT_DB_KEY_FILE` | The encryption key file; must be outside the database's directory. |
 | `RT_RELAY_VHOST_URL` | The relay's private HTTP vhost listener, for example `http://relay:8080`. |
 | `RT_FRONT_DOOR_HOST` | The front door's hostname (`proxy` in Compose). Only requests from its addresses may name the client in `X-Forwarded-For`, for the per-client authentication rate limit; unset, the peer address is the client. |
+| `RT_TRUSTED_PROXIES` | Off by default. Addresses or CIDR ranges, separated by commas, of other proxies in front of the broker, such as a load balancer you do not operate, for example `10.0.0.0/8,fd00::/8`. Requests from them may name the client in `X-Forwarded-For` too: the broker takes its entries from the right, past each trusted proxy and the front door, and the first other address is the client. |
 
 The broker listens on port 8080 (behind the front door) and on port 8081 for the relay's policy
 calls only. Neither port is published by the Compose stack.
@@ -80,13 +81,17 @@ installer again with a new `machine.json` replaces the old one; revoke the old m
 | Option | Environment | Meaning |
 |---|---|---|
 | `--url` | `RT_URL` | The server's HTTPS origin. Default: the one `rt login` saved. |
-| `--credential-file` | `RT_CREDENTIAL_FILE` | Read the owner credential from this file instead of the one `rt login` saved. |
+| `--credential-file` | `RT_CREDENTIAL_FILE` | Read the credential from this file instead of the one `rt login` saved. |
 | `--ca-cert` | `RT_CA_CERT` | Trust this CA certificate (for a lab CA). |
 | `--machine` | `RT_MACHINE` | The machine, by id or name, when several are enrolled. |
 | `--create` | | `attach`, `grant`: start a new session with this name if the machine has none. |
 | `--qr` | | `grant`: show a QR code instead of JSON; a phone that scans it opens the terminal signed in. |
-| `--name` | | `enrollment`: a name for the machine to enroll. |
+| `--name` | | `enrollment`: a name for the machine to enroll. `login`: a name for this computer, shown when its code is approved. Default: its hostname. |
+| `--owner-credential` | | `login`: take the owner credential instead of a code approved from another computer. A credential piped in is always taken as the owner credential. |
+| `--yes` | | `device approve`: approve without asking first. |
 | `--zellij` | | The Zellij executable for `rt attach`. Default `zellij`. |
 
 Commands: `login`, `logout`, `machines`, `enrollment`, `enroll FILE`, `grant SESSION`, `grants`,
-`revoke GRANT`, `attach SESSION`, `machine-revoke [MACHINE]`, `audit`.
+`revoke GRANT`, `attach SESSION`, `machine-revoke [MACHINE]`, `audit`, `devices`,
+`device approve CODE`, `device revoke DEVICE`. For any other name, `rt NAME ...`
+runs `rt-NAME` from your `PATH` with the remaining arguments, the way `git` runs `git-NAME`.

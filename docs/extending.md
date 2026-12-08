@@ -59,14 +59,18 @@ only what that account can.
 `rootkeel.broker.Broker` serves the owner API, the sign-in pages and the terminals, and answers the
 relay's login checks. Run a subclass with `rootkeel.broker.main(broker_class)`, as
 `python3 -m mybroker` in place of `python3 -m rootkeel.broker`. Each method below keeps the
-built-in behaviour by default: one owner, who signs in with the owner credential. A subclass
+built-in behaviour by default: one owner, who signs in with the owner credential or from a
+computer signed in with `rt login`. A subclass
 overrides only what it needs. Handlers are aiohttp handlers; to refuse a request, raise an aiohttp
 HTTP error such as `web.HTTPForbidden`.
 
 Who acts, and on which host:
 
 - `async authenticate(request)` returns the owner that an owner API request acts for, or refuses
-  it. By default it checks the owner credential.
+  it. By default it accepts the owner credential and the device credentials `rt login` receives;
+  for a device credential it also sets `request["device"]`, the device's record, so the grants
+  that request issues end when the device is revoked. An override that accepts other credentials
+  can call the base class's for these.
 - `async admit(owner, action, request)` may refuse an action (`/api/<action>`) once its owner is
   known and before anything starts. By default it admits every action.
 - `machine_slots(owner)` is how many enabled machines the owner may have, 64 by default. It is
@@ -81,8 +85,8 @@ Events, each called once the broker has done its part:
 - `async grant_issued(grant, request)`: a grant was stored, before it is returned to the owner.
 - `grant_ended(grant)` returns why a grant no longer admits anyone, or `None` while it still does.
   A reason ends the grant as a revoke does: its sockets close within a second, and the reason is
-  recorded as its `revoked` value. By default only a revoke, a revoked machine or an operator time
-  limit ends a grant.
+  recorded as its `revoked` value. By default only a revoke, a revoked machine, a revoked device
+  that issued it or an operator time limit ends a grant.
 - `async machine_revoked(machine_id)`: the owner revoked a machine and its grants ended. The
   operator CLI, which runs in another process, does not call it.
 - `async relay_login(machine, run_id, meta)`: a machine's agent logged in to the relay with a valid
@@ -104,6 +108,16 @@ More routes and pages:
 - `static_assets()` returns the files served on both hosts, `{path: (file, content type)}`. The
   pages use `/_rt.css`, `/_rt_logo.png` and the icon paths, so mapping one of them to another
   file restyles every page.
+
+Sign-in:
+
+- `sign_in_methods()` returns how `rt login` may sign in, as `GET /api/sign-in` reports it:
+  `"device"` (a code approved from a signed-in computer) and `"owner-credential"`. Without
+  `"device"`, the broker refuses the device flow.
+- `device_verification_uri()` returns the address of a page where a signed-in person approves
+  `rt login`'s code, which rt shows next to the code; `None` (the default) when there is none. Such
+  a page approves with `rootkeel.devices.approve(self.store, owner, code)`, and
+  `await self.revoke_device(device_id)` signs a device out.
 
 More running parts:
 
@@ -154,6 +168,38 @@ returns `rootkeel.store.Extension(name, migrations, fields=())` values:
 
 The broker's own tables, and the `extension_versions` table that records each extension's version,
 are not part of this interface.
+
+## The admin CLI
+
+`rootkeel.admin.main(argv, commands)` runs the operator CLI with more commands beside its own.
+`commands` is `{name: rootkeel.admin.Command(help, run, configure=None)}`: `configure(parser)`, when
+given, adds the command's arguments to its argparse subparser, and `run(store, args)` gets the
+opened `rootkeel.store.Store` and the parsed arguments and returns the exit status. The built-in
+commands keep their names.
+
+```python
+# myadmin.py
+import sys
+
+from rootkeel import admin
+
+
+def grants_per_machine(store, args):
+    for row in store.all("SELECT machine, COUNT(*) AS n FROM grants WHERE revoked IS NULL GROUP BY machine"):
+        print(row["machine"], row["n"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(admin.main(commands={"grant-counts": admin.Command("open grants per machine", grants_per_machine)}))
+```
+
+## rt
+
+`rt NAME ...`, for a name `rt` does not know, runs `rt-NAME` from `PATH` with the remaining
+arguments and the same environment, the way `git` runs `git-NAME`. A name is lowercase letters,
+digits and hyphens. `rt-NAME` can be in any language; the server URL `rt login` saved is in
+`~/.config/rt/url`.
 
 ## Capabilities
 

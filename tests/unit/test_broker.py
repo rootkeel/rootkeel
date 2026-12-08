@@ -19,7 +19,8 @@ from urllib.parse import urlsplit
 
 from aiohttp import WSMsgType, WSServerHandshakeError, web
 from aiohttp.test_utils import TestClient, TestServer
-from rootkeel import admin, broker
+from multidict import CIMultiDict
+from rootkeel import admin, broker, config
 from rootkeel.agent import PROTOCOL as AGENT_PROTOCOL
 from rootkeel.broker import COOKIE_AGE, FULLSCREEN_JS, FULLSCREEN_SCRIPT, ICON_LINKS, LINK_CLEANUP, MAX_COOKIES, MOBILE_JS, MOBILE_SCRIPT, PERMANENT_EXPIRES, \
     RELOAD_GUARD, SIGNIN_JS, Broker
@@ -997,7 +998,7 @@ console.log(JSON.stringify([run(Array(6).fill([true, false])), run([[false, fals
     async def test_authentication_attempts_are_limited_per_client(self):
         def attempt(client, via_front_door=False):
             request = SimpleNamespace(remote="10.0.0.2" if via_front_door else client,
-                                      headers={"X-Forwarded-For": client} if via_front_door else {})
+                                      headers=CIMultiDict({"X-Forwarded-For": client} if via_front_door else {}))
             return self.broker.client_address(request)
         for _ in range(broker.AUTH_ATTEMPTS):
             self.assertFalse(self.broker.rate_limited(await attempt("192.0.2.1")))
@@ -1014,13 +1015,36 @@ console.log(JSON.stringify([run(Array(6).fill([true, false])), run([[false, fals
         with patch.object(asyncio.get_running_loop(), "getaddrinfo",
                           new=AsyncMock(return_value=[(None, None, None, "", ("10.0.0.2", 0))])):
             self.assertEqual(await attempt("192.0.2.9", via_front_door=True), "192.0.2.9")
-            spoofed = SimpleNamespace(remote="192.0.2.3", headers={"X-Forwarded-For": "192.0.2.10"})
+            spoofed = SimpleNamespace(remote="192.0.2.3", headers=CIMultiDict({"X-Forwarded-For": "192.0.2.10"}))
             self.assertEqual(await self.broker.client_address(spoofed), "192.0.2.3")
         # Memory stays bounded: the least recently seen clients are forgotten first.
         for index in range(broker.AUTH_CLIENTS + 10):
             self.broker.rate_limited(f"198.51.{index // 256}.{index % 256}")
         self.assertEqual(len(self.broker.attempts), broker.AUTH_CLIENTS)
         self.assertNotIn("192.0.2.1", self.broker.attempts)
+
+    async def test_proxies_trusted_by_address_range_name_the_client(self):
+        def address(remote, *forwarded):
+            headers = CIMultiDict()
+            for value in forwarded:
+                headers.add("X-Forwarded-For", value)
+            return self.broker.client_address(SimpleNamespace(remote=remote, headers=headers))
+        self.assertEqual(self.broker.trusted_proxies, [])
+        self.assertEqual(await address("10.1.2.3", "192.0.2.7"), "10.1.2.3")
+        self.broker.trusted_proxies = config.networks("10.1.0.0/16, 2001:db8:f::/48", "RT_TRUSTED_PROXIES")
+        self.assertEqual(await address("10.1.2.3", "192.0.2.7"), "192.0.2.7")
+        # Taken from the right past each trusted proxy; whatever the client itself sent in front is ignored, and
+        # repeated headers are one list.
+        self.assertEqual(await address("10.1.2.3", "198.51.100.9, 192.0.2.7, 10.1.9.9"), "192.0.2.7")
+        self.assertEqual(await address("10.1.2.3", "198.51.100.9", "192.0.2.7"), "192.0.2.7")
+        self.assertEqual(await address("::ffff:10.1.2.3", "192.0.2.7"), "192.0.2.7")
+        self.assertEqual(await address("2001:db8:f::1", "2001:db8:1:2::5"), "2001:db8:1:2::/64")
+        # A peer outside the ranges is the client, whatever it claims.
+        self.assertEqual(await address("192.0.2.3", "192.0.2.10"), "192.0.2.3")
+        with patch.dict(os.environ, self.env | {"RT_TRUSTED_PROXIES": "10.0.0.0/8, proxy.internal"}), \
+                self.assertRaises(config.ConfigError) as refused:
+            Broker()
+        self.assertIn("RT_TRUSTED_PROXIES must be IP addresses or CIDR ranges", str(refused.exception))
 
     async def test_one_clients_flood_does_not_lock_out_another_over_http(self):
         path = "/g/g_" + "0" * 24 + "/command/login"

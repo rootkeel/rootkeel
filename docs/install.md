@@ -462,7 +462,7 @@ It is a single line of 64 hexadecimal characters. Copy it.
 **On your computer**, sign in:
 
 ```sh
-rt login --url https://term.example.com
+rt login --owner-credential --url https://term.example.com
 ```
 
 At the prompt `Owner credential (the server's <state>/owner file):`, paste the credential and
@@ -477,6 +477,21 @@ No machine is enrolled yet. Next: rt enrollment, then rt enroll on the machine t
 credential in `~/.config/rt/term.example.com/credential` (mode `600`) and the URL in
 `~/.config/rt/url`, so later commands need neither. `rt logout` deletes the saved copy. Clear the
 credential from your clipboard afterwards.
+
+**Your other computers** need no copy of the owner credential. On each, run
+`rt login --url https://term.example.com`. It prints a code such as `BCDF-GHJK` and waits; approve
+it within ten minutes on a computer that is already signed in:
+
+```sh
+rt device approve BCDF-GHJK
+```
+
+`rt device approve` shows the name of the computer that asked, and when, before it approves. Approve
+only a code you started yourself. The new computer then gets its own credential. `rt devices` lists
+the computers signed in this way, and `rt device revoke DEVICE` signs one out and ends the session
+grants it issued; on a computer signed in this way, `rt logout` does the same for itself, so the
+session grants and links it issued, such as `rt grant --qr` links, end too. The operator can also approve a code on the server, in the broker's container:
+`python3 -m rootkeel.admin device-approve BCDF-GHJK`.
 
 ## 11. Share a machine
 
@@ -908,6 +923,10 @@ it; stop it, or bind Rootkeel elsewhere with `RT_HTTPS_BIND` and `RT_PUBLIC_PORT
   paste was cut short or empty.
 - Any later `rt` command fails with `refused (401): Owner credential required`: the credential was
   rotated on the server ([operations.md](operations.md#rotating-the-owner-credential)); run
+  `rt login --owner-credential` again.
+- `refused (401): This computer was signed out (its device was revoked); run rt login again`: the
+  computer's sign-in was revoked. Run `rt login` and approve its new code.
+- `rt login ended: The code expired after 10 minutes …`: nobody approved the code in time. Run
   `rt login` again.
 - `rt refused (401): Enrollment code invalid or consumed`: the enrollment code was mistyped, already
   used, or older than five minutes. Get a new one with `rt enrollment`.

@@ -25,8 +25,10 @@ HTTPS; nothing on them listens on the network.
                               agent (frpc) ──► Zellij web server ──► your shell
 ```
 
-- **One owner, one credential.** Setup generates a random owner credential. `rt login` asks for it
-  once and keeps it in a file only you can read. There are no accounts and no third-party sign-in.
+- **One owner, a sign-in per computer.** Setup generates a random owner credential; sign your first
+  computer in with it. Other computers sign in with `rt login` and a code you approve from one already
+  signed in, so each gets its own credential, which you can revoke on its own. rt keeps it in a file
+  only you can read. There are no accounts and no third-party sign-in.
 - **Session grants.** Each terminal is opened through a grant for one session on one machine.
   A browser signs in to a grant once; revoking the grant closes every connection to it at once.
 - **Several machines.** Enroll as many Linux machines and Macs as you like and name them; pick
@@ -65,7 +67,7 @@ sudo cat /srv/rootkeel/prod/owner           # the owner credential, for rt login
 installed as `~/.local/bin/rt` ([docs/install.md, step 9](docs/install.md#9-install-rt-on-your-computer)):
 
 ```sh
-rt login --url https://term.example.com     # paste the owner credential once
+rt login --owner-credential --url https://term.example.com   # paste the owner credential once
 rt enrollment --name devbox                 # prints a one-use enrollment code
 rt enroll machine.json                      # enter the code; writes the machine credential
 scp machine.json alice@devbox:              # copy it privately to the machine to share
@@ -115,7 +117,7 @@ from a checkout.
 - [Security](docs/security.md): what Rootkeel protects, and what it does not.
 - [Operations](docs/operations.md): backups, upgrades, rotating the owner credential, revoking access.
 - [Extending](docs/extending.md): extending the agent, the terminal helper, the broker and its
-  database in Python.
+  database, and the admin CLI in Python, and `rt` with commands of your own.
 
 ## Project status
 

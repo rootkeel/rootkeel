@@ -19,7 +19,7 @@ NOTES = Extension("example", ["CREATE TABLE example_notes (id TEXT PRIMARY KEY, 
 # Every extension point a broker subclass may override.
 SEAMS = ("authenticate", "admit", "machine_slots", "owner_host", "host_owner", "grant_issued", "grant_ended",
          "machine_revoked", "relay_login", "api_actions", "grant_routes", "page_parts", "static_assets", "listeners",
-         "tasks", "store_extensions")
+         "tasks", "store_extensions", "sign_in_methods", "device_verification_uri")
 
 
 class Hooked(Broker):
@@ -86,6 +86,12 @@ class Hooked(Broker):
 
     def store_extensions(self):
         return [NOTES]
+
+    def sign_in_methods(self):
+        return super().sign_in_methods() + ["example"]
+
+    def device_verification_uri(self):
+        return "https://example.org/approve"
 
 
 class Desks(Broker):
@@ -216,6 +222,12 @@ class SeamTests(BrokerFixture):
         store = self.broker.store
         self.assertEqual(store.one("SELECT version FROM extension_versions WHERE name='example'")["version"], 2)
         self.assertEqual(store.columns("example_notes"), {"id", "note", "at"})
+
+    async def test_sign_in_methods_and_device_verification_uri(self):
+        response = await self.client.get("/api/sign-in", headers=self.host)
+        self.assertEqual(await response.json(), {"methods": ["device", "owner-credential", "example"]})
+        response = await self.client.post("/api/device-code", headers=self.host, json={"name": "laptop"})
+        self.assertEqual((await response.json())["verification_uri"], "https://example.org/approve")
 
     async def test_main_runs_a_subclass_with_its_listeners(self):
         site = MagicMock(return_value=SimpleNamespace(start=AsyncMock()))
