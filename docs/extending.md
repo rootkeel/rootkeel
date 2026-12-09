@@ -204,9 +204,10 @@ if __name__ == "__main__":
 ## rt
 
 `rt NAME ...`, for a name `rt` does not know, runs `rt-NAME` from `PATH` with the remaining
-arguments and the same environment, the way `git` runs `git-NAME`. A name is lowercase letters,
-digits and hyphens. `rt-NAME` can be in any language; the server URL `rt login` saved is in
-`~/.config/rt/url`.
+arguments and the environment `rt` was started with, the way `git` runs `git-NAME`. The
+standalone `rt` does not pass on the library path to its own bundled libraries, so `rt-NAME` can
+use the computer's own Python. A name is lowercase letters, digits and hyphens. `rt-NAME` can be
+in any language; the server URL `rt login` saved is in `~/.config/rt/url`.
 
 ## Capabilities
 
