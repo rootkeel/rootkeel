@@ -731,12 +731,31 @@ def table(rows):
         print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip())
 
 
+# The library search paths the standalone (PyInstaller) rt points at its own unpacked libraries, saving each
+# caller's value, if there was one, as NAME_ORIG.
+BUNDLE_LIBRARY_PATHS = ("LD_LIBRARY_PATH", "LIBPATH", "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH")
+
+
+def caller_environment():
+    """The environment rt was started with: from source, rt's own; standalone, without its bundled libraries."""
+    env = dict(os.environ)
+    bundle = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and bundle:
+        for name in BUNDLE_LIBRARY_PATHS:
+            original = env.pop(name + "_ORIG", None)
+            if original is not None:
+                env[name] = original
+            elif bundle in env.get(name, "").split(os.pathsep):
+                del env[name]
+    return env
+
+
 def external(argv):
     """rt NAME ...: for a NAME rt does not know, run rt-NAME from PATH in rt's place, if there is one."""
     if len(argv) > 1 and argv[1] not in ACTIONS and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", argv[1]):
         program = shutil.which("rt-" + argv[1])
         if program:
-            os.execv(program, [program, *argv[2:]])
+            os.execve(program, [program, *argv[2:]], caller_environment())
 
 
 def main():

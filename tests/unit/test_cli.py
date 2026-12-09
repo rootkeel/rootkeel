@@ -835,19 +835,56 @@ class ExternalCommandTests(unittest.TestCase):
     def test_an_unknown_command_runs_rt_name(self):
         with patch.object(sys, "argv", ["rt", "hello", "world", "--loud"]), \
                 patch.object(rt.shutil, "which", return_value="/opt/bin/rt-hello") as which, \
-                patch.object(rt.os, "execv", side_effect=SystemExit(0)) as execv, self.assertRaises(SystemExit):
+                patch.object(rt.os, "execve", side_effect=SystemExit(0)) as execve, self.assertRaises(SystemExit):
             rt.main()
         which.assert_called_once_with("rt-hello")
-        execv.assert_called_once_with("/opt/bin/rt-hello", ["/opt/bin/rt-hello", "world", "--loud"])
+        execve.assert_called_once_with("/opt/bin/rt-hello", ["/opt/bin/rt-hello", "world", "--loud"], dict(os.environ))
+
+    def run_rt_name(self, environment, frozen):
+        """Runs rt hello as rt from source or, frozen, as the standalone rt unpacked in /tmp/_MEIabc; the environment
+        rt-hello gets."""
+        for name in rt.BUNDLE_LIBRARY_PATHS:  # setUp restores the environment
+            os.environ.pop(name, None)
+            os.environ.pop(name + "_ORIG", None)
+        os.environ.update(environment)
+        bundle = patch.multiple(rt.sys, create=True, frozen=True, _MEIPASS="/tmp/_MEIabc") if frozen \
+            else contextlib.nullcontext()
+        with bundle, patch.object(sys, "argv", ["rt", "hello"]), \
+                patch.object(rt.shutil, "which", return_value="/opt/bin/rt-hello"), \
+                patch.object(rt.os, "execve", side_effect=SystemExit(0)) as execve, self.assertRaises(SystemExit):
+            rt.main()
+        return execve.call_args.args[2]
+
+    def test_standalone_rt_gives_rt_name_the_callers_library_path(self):
+        env = self.run_rt_name({"LD_LIBRARY_PATH": "/tmp/_MEIabc:/opt/lib", "LD_LIBRARY_PATH_ORIG": "/opt/lib",
+                                "DYLD_LIBRARY_PATH": "/tmp/_MEIabc:/opt/dylib", "DYLD_LIBRARY_PATH_ORIG": "/opt/dylib",
+                                "RT_TEST": "kept"}, frozen=True)
+        self.assertEqual(env["LD_LIBRARY_PATH"], "/opt/lib")
+        self.assertEqual(env["DYLD_LIBRARY_PATH"], "/opt/dylib")
+        self.assertNotIn("LD_LIBRARY_PATH_ORIG", env)
+        self.assertNotIn("DYLD_LIBRARY_PATH_ORIG", env)
+        self.assertEqual(env["RT_TEST"], "kept")
+
+    def test_standalone_rt_drops_a_library_path_the_caller_did_not_have(self):
+        env = self.run_rt_name({"LD_LIBRARY_PATH": "/tmp/_MEIabc"}, frozen=True)
+        self.assertNotIn("LD_LIBRARY_PATH", env)
+
+    def test_standalone_rt_keeps_a_library_path_it_did_not_set(self):
+        env = self.run_rt_name({"DYLD_LIBRARY_PATH": "/opt/dylib"}, frozen=True)
+        self.assertEqual(env["DYLD_LIBRARY_PATH"], "/opt/dylib")
+
+    def test_rt_from_source_passes_its_environment_unchanged(self):
+        env = self.run_rt_name({"LD_LIBRARY_PATH": "/opt/lib", "LD_LIBRARY_PATH_ORIG": "/elsewhere"}, frozen=False)
+        self.assertEqual(env, dict(os.environ))
 
     def test_known_names_options_and_missing_commands_stay_rts(self):
         for argv in (["rt", "grants"], ["rt", "--url"], ["rt", "Hello"], ["rt", "nosuch"]):
             with patch.object(sys, "argv", argv), patch.object(rt.shutil, "which", return_value=None) as which, \
-                    patch.object(rt.os, "execv") as execv, contextlib.redirect_stderr(io.StringIO()), \
+                    patch.object(rt.os, "execve") as execve, contextlib.redirect_stderr(io.StringIO()), \
                     self.assertRaises(SystemExit) as stopped:
                 rt.main()
             self.assertEqual(stopped.exception.code, 2, argv)
-            execv.assert_not_called()
+            execve.assert_not_called()
             if argv[1] != "nosuch":
                 which.assert_not_called()
 
